@@ -1,6 +1,7 @@
 # Python
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
 # Virtual Environment
 .venv/
@@ -20,15 +21,25 @@ venv/
 # IDE
 .vscode/
 
-# files
+# Generated TF-IDF artifacts
+artifacts/*.joblib
+artifacts/*.metadata.json
+*.joblib
+
+# Datasets (track only final cleaned CSVs)
 data/*
 !data/.gitkeep
 
+!data/vscode/
+!data/firefox/
+
+data/vscode/*
+data/firefox/*
+
+!data/vscode/vscode_bugs_final.csv
+!data/vscode/vscode_bugs_relationships_final.csv
+!data/firefox/firefox_bugs_final.csv
+!data/firefox/firefox_bugs_relationships_final.csv
+
 docs/*
 !docs/.gitkeep
-
-src/*
-!src/.gitkeep
-
-test/*
-!test/.gitkeep
