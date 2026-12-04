@@ -24,6 +24,17 @@ venv/
 data/*
 !data/.gitkeep
 
+!data/vscode/
+!data/firefox/
+
+data/vscode/*
+data/firefox/*
+
+!data/vscode/vscode_bugs_final.csv
+!data/vscode/vscode_bugs_relationships_final.csv
+!data/firefox/firefox_bugs_final.csv
+!data/firefox/firefox_bugs_relationships_final.csv
+
 docs/*
 !docs/.gitkeep
 
