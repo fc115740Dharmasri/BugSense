@@ -1,3 +1,4 @@
+
 import React, { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -7,106 +8,176 @@ import {
   LoaderCircle,
   CheckCircle,
 } from "lucide-react";
+
 import "../styles/Style.css";
 
 function NewReport() {
-  const navigate = useNavigate();
   const location = useLocation();
+  const navigate = useNavigate();
 
-  const [project, setProject] = useState(
-    location.state?.projectName || ""
+  const selectedCategory = location.state?.projectName || "";
+
+  const [projectCategory, setProjectCategory] = useState(
+    selectedCategory
   );
+  const [projectName, setProjectName] = useState("");
   const [summary, setSummary] = useState("");
   const [description, setDescription] = useState("");
+
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState("");
 
   const handleSubmit = (e) => {
     e.preventDefault();
+
     setError("");
     setSuccess(false);
 
-    if (!project || !summary.trim() || !description.trim()) {
+    if (!projectCategory || !projectName.trim() ||
+        !summary.trim() || !description.trim()) {
       setError("Please fill in all required fields.");
       return;
     }
 
     setLoading(true);
 
-    // Frontend demonstration only.
-    // Replace this section with your backend API request later.
+    // Frontend demo submission
     setTimeout(() => {
       setLoading(false);
       setSuccess(true);
+
+      setProjectName("");
+      setSummary("");
+      setDescription("");
     }, 1500);
   };
 
   return (
-    <div>
-      <button className="back-button" onClick={() => navigate("/projects")}>
-        <ArrowLeft size={17} /> Back to Projects
+    <div className="new-report-page">
+
+      <button
+        className="back-button"
+        onClick={() => navigate("/projects")}
+      >
+        <ArrowLeft size={16} />
+        Back to Projects
       </button>
 
       <div className="page-heading">
         <div>
-          <h1>Submit Bug Report</h1>
-          <p>Provide details about the issue you discovered.</p>
+          <h1>New Bug Report</h1>
+          <p>Submit a bug report for duplicate detection.</p>
         </div>
       </div>
 
       <div className="form-card">
+
         <div className="form-title">
-          <div className="report-form-icon"><FileText size={22} /></div>
+          <div className="report-form-icon">
+            <FileText size={22} />
+          </div>
+
           <div>
             <h2>Bug Report Details</h2>
-            <p>Fields marked with * are required.</p>
+            <p>Enter the details of the bug report below.</p>
           </div>
         </div>
 
-        {error && <div className="error-message">{error}</div>}
-
-        {success && (
-          <div className="success-message">
-            <CheckCircle size={17} /> Demo submission completed.
-            This report has not yet been saved to the backend.
-          </div>
-        )}
-
         <form onSubmit={handleSubmit}>
-          <div className="form-group">
-            <label>Project <span>*</span></label>
-            <select value={project} onChange={(e) => setProject(e.target.value)}>
-              <option value="">Select a project</option>
-              <option value="Web Application">Web Application</option>
-              <option value="Mobile Application">Mobile Application</option>
-              <option value="Admin Dashboard">Admin Dashboard</option>
-            </select>
-          </div>
+
+          {/* PROJECT CATEGORY */}
 
           <div className="form-group">
-            <label>Summary <span>*</span></label>
+            <label>
+              Project Category <span>*</span>
+            </label>
+
+            <select
+              value={projectCategory}
+              onChange={(e) => setProjectCategory(e.target.value)}
+              required
+            >
+              <option value="">Select Project Category</option>
+              <option value="Firefox">Firefox</option>
+              <option value="VS Code">VS Code</option>
+            </select>
+
+            <small>Select Firefox or VS Code.</small>
+          </div>
+
+          {/* PROJECT NAME */}
+
+          <div className="form-group">
+            <label>
+              Project <span>*</span>
+            </label>
+
             <input
               type="text"
-              placeholder="Briefly describe the bug"
+              placeholder="Enter project name (e.g. Project 1)"
+              value={projectName}
+              onChange={(e) => setProjectName(e.target.value)}
+              required
+            />
+
+            <small>Enter your project name.</small>
+          </div>
+
+          {/* SUMMARY */}
+
+          <div className="form-group">
+            <label>
+              Summary <span>*</span>
+            </label>
+
+            <input
+              type="text"
+              placeholder="Enter a short summary of the bug"
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               maxLength={150}
+              required
             />
+
             <small>{summary.length}/150 characters</small>
           </div>
 
+          {/* DESCRIPTION */}
+
           <div className="form-group">
-            <label>Description <span>*</span></label>
+            <label>
+              Description <span>*</span>
+            </label>
+
             <textarea
-              placeholder="Explain the bug, steps to reproduce it, expected result and actual result..."
+              placeholder="Describe the bug in detail..."
+              rows={6}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              rows={7}
+              required
             />
+
+            <small>
+              Provide steps to reproduce the bug and expected behaviour.
+            </small>
           </div>
 
+          {error && (
+            <div className="error-message">
+              {error}
+            </div>
+          )}
+
+          {success && (
+            <div className="success-message">
+              <CheckCircle size={18} />
+              Demo submission completed. Backend integration is still pending.
+            </div>
+          )}
+
           <div className="form-actions">
+
             <button
               type="button"
               className="cancel-button"
@@ -115,19 +186,26 @@ function NewReport() {
               Cancel
             </button>
 
-            <button type="submit" className="primary-button" disabled={loading}>
+            <button
+              type="submit"
+              className="primary-button"
+              disabled={loading}
+            >
               {loading ? (
                 <>
-                  <LoaderCircle size={16} className="loading-icon" />
+                  <LoaderCircle className="loading-icon" size={17} />
                   Submitting...
                 </>
               ) : (
                 <>
-                  <Send size={16} /> Submit Report
+                  <Send size={16} />
+                  Submit Bug Report
                 </>
               )}
             </button>
+
           </div>
+
         </form>
       </div>
     </div>

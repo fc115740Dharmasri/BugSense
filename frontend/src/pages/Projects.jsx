@@ -1,35 +1,31 @@
+
 import React from "react";
 import { useNavigate } from "react-router-dom";
 import {
   FolderKanban,
-  Globe,
-  Smartphone,
-  Monitor,
+  Bug,
+  Code,
   ArrowRight,
 } from "lucide-react";
+
 import "../styles/Style.css";
 
 const projects = [
   {
-    name: "Web Application",
-    description: "Report and manage bugs related to the web application.",
-    reports: 12,
-    icon: Globe,
+    name: "Firefox",
+    description:
+      "Submit and detect duplicate bug reports related to the Mozilla Firefox browser.",
+    reports: 0,
+    icon: Bug,
     color: "purple",
   },
   {
-    name: "Mobile Application",
-    description: "Track and analyse mobile application issues.",
-    reports: 7,
-    icon: Smartphone,
+    name: "VS Code",
+    description:
+      "Submit and detect duplicate bug reports related to Visual Studio Code.",
+    reports: 0,
+    icon: Code,
     color: "blue",
-  },
-  {
-    name: "Admin Dashboard",
-    description: "Manage and identify issues in the admin dashboard.",
-    reports: 5,
-    icon: Monitor,
-    color: "green",
   },
 ];
 
@@ -37,11 +33,14 @@ function Projects() {
   const navigate = useNavigate();
 
   return (
-    <div>
+    <div className="projects-page">
+
       <div className="page-heading">
         <div>
           <h1>Projects</h1>
-          <p>Select a project to submit a bug report.</p>
+          <p>
+            Select a project to submit and detect duplicate bug reports.
+          </p>
         </div>
       </div>
 
@@ -51,15 +50,18 @@ function Projects() {
 
           return (
             <div className="project-card" key={project.name}>
+
               <div className={`project-icon ${project.color}`}>
-                <Icon size={24} />
+                <Icon size={25} />
               </div>
 
               <h3>{project.name}</h3>
+
               <p>{project.description}</p>
 
               <div className="project-meta">
-                <FolderKanban size={15} /> {project.reports} reports
+                <FolderKanban size={15} />
+                <span>{project.reports} reports</span>
               </div>
 
               <button
@@ -70,12 +72,15 @@ function Projects() {
                   })
                 }
               >
-                Select Project <ArrowRight size={15} />
+                Select Project
+                <ArrowRight size={15} />
               </button>
+
             </div>
           );
         })}
       </div>
+
     </div>
   );
 }
