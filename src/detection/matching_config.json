@@ -1,0 +1,9 @@
+{
+  "top_k": 5,
+  "default_threshold": 0.50,
+  "thresholds": {
+    "firefox": 0.50,
+    "vscode": 0.50
+  },
+  "notes": "firefox 0.50: chosen from src/detection/evaluate_threshold.py (flags about 18% of ordinary reports, about 45% of flagged reports are true duplicates). vscode 0.50 is PROVISIONAL until evaluate_threshold.py is run on the VS Code data."
+}
