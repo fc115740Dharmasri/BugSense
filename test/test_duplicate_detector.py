@@ -5,7 +5,6 @@ artifacts/ folder or the CSV datasets.
 """
 
 import json
-
 import numpy as np
 import pytest
 from sklearn.metrics.pairwise import cosine_similarity
@@ -14,6 +13,7 @@ from src.detection import (
     STATUS_NO_STRONG_MATCH,
     STATUS_POSSIBLE_DUPLICATE,
     DuplicateDetector,
+    detect_duplicates,
     load_config,
     rank_matches,
 )
@@ -309,3 +309,15 @@ def test_edited_report_is_vectorized_again(detector):
     after = detector.detect(LOGIN_REPORT, edited, "firefox")
     assert before.matches[0].bug_id == 1
     assert 1 not in [m.bug_id for m in after.matches]  # the edited text shares no known word any more
+
+
+# ------------------------------------------------------ top-level helper API
+def test_detect_duplicates_top_level_helper(detector, monkeypatch):
+    import src.detection.duplicate_detector as dd
+
+    monkeypatch.setattr(dd, "get_default_detector", lambda: detector)
+    result = detect_duplicates(LOGIN_REPORT, CANDIDATES, "firefox", exclude_bug_id=4)
+    assert result.project == "firefox"
+    assert result.status == STATUS_POSSIBLE_DUPLICATE
+    assert result.matches[0].bug_id == 1
+    assert result.num_candidates == 3

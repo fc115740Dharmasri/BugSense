@@ -13,7 +13,7 @@ real detector logic against ALL other reports of the project. Then we check:
 
 Run (after generating the vectorizer artifacts):
     python -m src.detection.evaluate_threshold --project firefox \
-        --pairs-csv data/firefox/firefox_duplicate_pairs.csv
+        --pairs-csv data/firefox/firefox_bugs_relationships_final.csv
 
 Column names can be changed with --id-col, --dup-col and --orig-col, so the same
 script works for the VS Code relationship file.
@@ -92,7 +92,7 @@ def main() -> None:
     p.add_argument("--reports-csv", type=Path, default=None, help="default: the project dataset used by Member 1")
     p.add_argument("--id-col", default="Issue id", help="report id column in the reports file")
     p.add_argument("--dup-col", default="Issue id", help="duplicate report id column in the pairs file")
-    p.add_argument("--orig-col", default="Duplicates", help="original report id column in the pairs file")
+    p.add_argument("--orig-col", default="Duplicate id", help="original report id column in the pairs file")
     p.add_argument("--top-k", type=int, default=5)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--out", type=Path, default=None, help="save the threshold table as CSV")
