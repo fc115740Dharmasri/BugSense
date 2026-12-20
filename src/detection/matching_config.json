@@ -1,0 +1,9 @@
+{
+  "top_k": 5,
+  "default_threshold": 0.50,
+  "thresholds": {
+    "firefox": 0.50,
+    "vscode": 0.50
+  },
+  "notes": "Both thresholds chosen with src/detection/evaluate_threshold.py on the project datasets: at 0.50 about 18% (Firefox) and 13% (VS Code) of ordinary reports are flagged. F1 alone would choose 0.15, which flags about 95% of ordinary reports."
+}
