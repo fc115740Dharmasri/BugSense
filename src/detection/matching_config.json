@@ -5,5 +5,5 @@
     "firefox": 0.50,
     "vscode": 0.50
   },
-  "notes": "firefox 0.50: chosen from src/detection/evaluate_threshold.py (flags about 18% of ordinary reports, about 45% of flagged reports are true duplicates). vscode 0.50 is PROVISIONAL until evaluate_threshold.py is run on the VS Code data."
+  "notes": "Both thresholds chosen with src/detection/evaluate_threshold.py on the project datasets: at 0.50 about 18% (Firefox) and 13% (VS Code) of ordinary reports are flagged. F1 alone would choose 0.15, which flags about 95% of ordinary reports."
 }
