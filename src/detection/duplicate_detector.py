@@ -29,8 +29,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 import numpy as np
-from scipy.sparse import vstack
-from sklearn.metrics.pairwise import cosine_similarity
+from scipy.sparse import csr_matrix, vstack
+from sklearn.preprocessing import normalize
+from sklearn.utils.extmath import safe_sparse_dot
 
 from src.nlp.vectorizer import (
     ProjectVectorizerBundle,
@@ -152,7 +153,20 @@ def rank_matches(
     if len(scores) != len(bug_ids):
         raise ValueError("scores and bug_ids must have the same length.")
     # stable sort: equal scores keep their original order
-    order = np.argsort(-scores, kind="stable")[:top_k]
+    n = len(scores)
+    if n > 1000 and top_k < n:
+        kth = float(np.partition(scores, n - top_k)[n - top_k])
+        if kth <= 0.0:
+            pos = np.flatnonzero(scores > 0.0)
+            order = pos[np.argsort(-scores[pos], kind="stable")][:top_k]
+        else:
+            above = np.flatnonzero(scores > kth)
+            above = above[np.argsort(-scores[above], kind="stable")]
+            need = top_k - len(above)
+            equal = np.flatnonzero(scores == kth)[:need]
+            order = np.concatenate((above, equal))
+    else:
+        order = np.argsort(-scores, kind="stable")[:top_k]
     return [
         Match(bug_ids[i], float(scores[i]), bool(scores[i] >= threshold))
         for i in order
@@ -169,6 +183,15 @@ def _read_report_text(report: Mapping[str, Any]) -> tuple:
     summary = report.get("summary", report.get("Summary"))
     description = report.get("description", report.get("Description"))
     return summary, description
+
+
+@dataclass
+class _ProjectMatrixCache:
+    """Contiguous CSR matrix cache for one (project, vectorizer) pair."""
+
+    row_index: Dict[str, int] = field(default_factory=dict)
+    fingerprints: Dict[str, int] = field(default_factory=dict)
+    matrix: Optional[csr_matrix] = None
 
 
 class DuplicateDetector:
@@ -189,9 +212,9 @@ class DuplicateDetector:
             normalize_project_name(name): bundle for name, bundle in (vectorizers or {}).items()
         }
         self._artifacts_dir = artifacts_dir
-        # (project, vectorizer, bug_id) -> (text fingerprint, vector). Reports already
+        # (project, vectorizer_id) -> contiguous CSR matrix cache. Reports already
         # vectorized are not processed again; an edited report is detected by its fingerprint.
-        self._row_cache: Dict[tuple, tuple] = {}
+        self._matrix_caches: Dict[tuple, _ProjectMatrixCache] = {}
 
     def get_bundle(self, project: str) -> ProjectVectorizerBundle:
         """Return the fitted vectorizer of ONE project (loaded once, then cached)."""
@@ -201,17 +224,61 @@ class DuplicateDetector:
             self._bundles[project] = load_vectorizer(project, **kwargs)
         return self._bundles[project]
 
-    def _candidate_matrix(self, bundle, project: str, bug_ids: List[Any], texts: List[tuple]):
-        """TF-IDF matrix of the earlier reports; only new or edited reports are vectorized."""
-        keys = [(project, id(bundle.vectorizer), str(b)) for b in bug_ids]
-        prints = [hash((str(s or ""), str(d or ""))) for s, d in texts]
-        missing = [i for i, (k, fp) in enumerate(zip(keys, prints))
-                   if self._row_cache.get(k, (None, None))[0] != fp]
+    def _sync_cache(
+        self,
+        bundle: ProjectVectorizerBundle,
+        project: str,
+        bug_ids: List[Any],
+        texts: List[tuple],
+        id_keys: Optional[List[str]] = None,
+    ) -> tuple[_ProjectMatrixCache, List[int]]:
+        """Update the contiguous, L2-normalized project CSR matrix for new or edited reports."""
+        cache_key = (project, id(bundle.vectorizer))
+        cache = self._matrix_caches.get(cache_key)
+        if cache is None:
+            cache = _ProjectMatrixCache()
+            self._matrix_caches[cache_key] = cache
+
+        if id_keys is None:
+            id_keys = [str(b) for b in bug_ids]
+        prints = [
+            hash((
+                s if isinstance(s, str) else ("" if s is None else str(s)),
+                d if isinstance(d, str) else ("" if d is None else str(d)),
+            ))
+            for s, d in texts
+        ]
+        fingerprints = cache.fingerprints
+        missing = [i for i, (k, fp) in enumerate(zip(id_keys, prints)) if fingerprints.get(k) != fp]
+
         if missing:
             fresh = transform_reports(bundle, [texts[i] for i in missing]).tocsr()
+            # Pre-normalize rows once so cosine similarity avoids copying cache.matrix per query
+            fresh = normalize(fresh, norm="l2", copy=False)
+            start_row = 0 if cache.matrix is None else cache.matrix.shape[0]
+            cache.matrix = fresh if cache.matrix is None else vstack([cache.matrix, fresh], format="csr")
+            row_index = cache.row_index
             for position, i in enumerate(missing):
-                self._row_cache[keys[i]] = (prints[i], fresh[position])
-        return vstack([self._row_cache[k][1] for k in keys], format="csr")
+                k = id_keys[i]
+                row_index[k] = start_row + position
+                fingerprints[k] = prints[i]
+
+            # Compact overwritten rows if many edits accumulate
+            if cache.matrix.shape[0] > max(1000, 2 * len(row_index)):
+                live_keys = list(row_index.keys())
+                live_rows = [row_index[k] for k in live_keys]
+                cache.matrix = cache.matrix[live_rows].tocsr()
+                cache.row_index = {k: idx for idx, k in enumerate(live_keys)}
+
+        row_index = cache.row_index
+        row_indices = [row_index[k] for k in id_keys]
+        return cache, row_indices
+
+    def _candidate_matrix(self, bundle, project: str, bug_ids: List[Any], texts: List[tuple]):
+        """TF-IDF matrix of the earlier reports; only new or edited reports are vectorized."""
+        cache, row_indices = self._sync_cache(bundle, project, bug_ids, texts)
+        assert cache.matrix is not None
+        return cache.matrix[row_indices]
 
     def detect(
         self,
@@ -246,16 +313,19 @@ class DuplicateDetector:
 
         # 2. Keep only usable candidates (drop the report itself when it is being edited)
         bug_ids: List[Any] = []
+        id_keys: List[str] = []
         texts: List[tuple] = []
         seen = set()
+        exclude_key = None if exclude_bug_id is None else str(exclude_bug_id)
         for item in candidates or []:
             if not isinstance(item, Mapping) or "bug_id" not in item:
                 raise ValueError("Every candidate must be a dictionary with a 'bug_id'.")
             key = str(item["bug_id"])
-            if key in seen or (exclude_bug_id is not None and key == str(exclude_bug_id)):
+            if key in seen or (exclude_key is not None and key == exclude_key):
                 continue
             seen.add(key)
             bug_ids.append(item["bug_id"])
+            id_keys.append(key)
             texts.append((item.get("summary", item.get("Summary")),
                           item.get("description", item.get("Description"))))
 
@@ -263,10 +333,17 @@ class DuplicateDetector:
             return DetectionResult(project, STATUS_NO_STRONG_MATCH, threshold, top_k, 0, [])
 
         # 3. Member 1: vectors of the earlier reports (same vectorizer = same "language")
-        candidate_matrix = self._candidate_matrix(bundle, project, bug_ids, texts)
+        cache, row_indices = self._sync_cache(bundle, project, bug_ids, texts, id_keys=id_keys)
+        assert cache.matrix is not None
 
         # 4. Cosine similarity + ranking + threshold decision
-        scores = cosine_similarity(new_vector, candidate_matrix).ravel()
+        # Both new_vec_norm and cache.matrix rows are L2-normalized, so sparse dot equals cosine similarity
+        # without copying cache.matrix on every query.
+        new_vec_norm = normalize(new_vector, norm="l2", copy=True)
+        if len(row_indices) >= cache.matrix.shape[0] // 2:
+            scores = safe_sparse_dot(new_vec_norm, cache.matrix.T, dense_output=True).ravel()[row_indices]
+        else:
+            scores = safe_sparse_dot(new_vec_norm, cache.matrix[row_indices].T, dense_output=True).ravel()
         matches = rank_matches(scores, bug_ids, top_k, threshold)
         status = (
             STATUS_POSSIBLE_DUPLICATE

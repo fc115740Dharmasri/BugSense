@@ -13,7 +13,7 @@ real detector logic against ALL other reports of the project. Then we check:
 
 Run (after generating the vectorizer artifacts):
     python -m src.detection.evaluate_threshold --project firefox \
-        --pairs-csv data/firefox/firefox_duplicate_pairs.csv
+        --pairs-csv data/firefox/firefox_bugs_relationships_final.csv
 
 Column names can be changed with --id-col, --dup-col and --orig-col, so the same
 script works for the VS Code relationship file.
@@ -31,7 +31,7 @@ import numpy as np
 import pandas as pd
 
 from src.nlp.vectorizer import (
-    get_dataset_path,
+    SUPPORTED_PROJECTS,
     load_project_dataset,
     load_vectorizer,
     normalize_project_name,
@@ -72,9 +72,14 @@ def query_results(matrix, query_rows, labels=None, members=None, chunk=400):
     """For each query row: best score among the OTHER reports, and the rank of the best
     report from its own duplicate group (rank 1 = most similar of all)."""
     top_scores, ranks = [], []
-    for start in range(0, len(query_rows), chunk):
-        rows = query_rows[start:start + chunk]
-        sims = (matrix[rows] @ matrix.T).toarray()
+    # Use float32 and cap each dense similarity batch to ~64 MB so 500k-row corpora stay memory-safe
+    mat = matrix.astype(np.float32, copy=False).tocsr()
+    mat_t = mat.T
+    max_batch_bytes = 64 * 1024 * 1024
+    safe_chunk = max(1, min(chunk, max_batch_bytes // max(1, mat.shape[0] * 4)))
+    for start in range(0, len(query_rows), safe_chunk):
+        rows = query_rows[start:start + safe_chunk]
+        sims = (mat[rows] @ mat_t).toarray()
         sims[np.arange(len(rows)), rows] = -1.0  # a report is never compared with itself
         top_scores.extend(sims.max(axis=1))
         if labels is not None:
@@ -82,18 +87,19 @@ def query_results(matrix, query_rows, labels=None, members=None, chunk=400):
                 group = [r for r in members[labels[row]] if r != row]
                 best_group_score = sims[i, group].max()
                 ranks.append(int((sims[i] > best_group_score).sum()) + 1)
-    return np.array(top_scores), (np.array(ranks) if labels is not None else None)
+    return np.array(top_scores, dtype=float), (np.array(ranks) if labels is not None else None)
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--project", required=True, choices=["firefox", "vscode"])
+    p.add_argument("--project", required=True, choices=list(SUPPORTED_PROJECTS))
     p.add_argument("--pairs-csv", required=True, type=Path)
     p.add_argument("--reports-csv", type=Path, default=None, help="default: the project dataset used by Member 1")
     p.add_argument("--id-col", default="Issue id", help="report id column in the reports file")
     p.add_argument("--dup-col", default="Issue id", help="duplicate report id column in the pairs file")
-    p.add_argument("--orig-col", default="Duplicates", help="original report id column in the pairs file")
+    p.add_argument("--orig-col", default="Duplicate id", help="original report id column in the pairs file")
     p.add_argument("--top-k", type=int, default=5)
+    p.add_argument("--max-queries", type=int, default=None, help="optional cap on sampled queries for large datasets")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--out", type=Path, default=None, help="save the threshold table as CSV")
     args = p.parse_args()
@@ -113,15 +119,18 @@ def main() -> None:
     print(f"{project}: {len(reports)} reports, {len(pairs)} known duplicate pairs\n")
 
     # --- duplicate queries: a report of the same duplicate group should be found -------------------
+    rng = np.random.default_rng(args.seed)
     dup_rows = pairs["dup"].map(row_of).to_numpy()
+    if args.max_queries is not None and args.max_queries < len(dup_rows):
+        dup_rows = rng.choice(dup_rows, size=args.max_queries, replace=False)
+        print(f"Sampling {len(dup_rows)} duplicate queries and {len(dup_rows)} ordinary queries (--max-queries)\n")
     labels, members = duplicate_groups(pairs, row_of)
     dup_top, ranks = query_results(matrix, dup_rows, labels, members)
 
     # --- ordinary queries (not in any pair): anything flagged is a false alarm ----
     in_pairs = set(pairs["dup"]) | set(pairs["orig"])
     others = np.array([r for i, r in row_of.items() if i not in in_pairs])
-    rng = np.random.default_rng(args.seed)
-    other_rows = rng.choice(others, size=min(len(pairs), len(others)), replace=False)
+    other_rows = rng.choice(others, size=min(len(dup_rows), len(others)), replace=False)
     other_top, _ = query_results(matrix, other_rows)
 
     print(f"Hit@1 = {np.mean(ranks == 1):.3f} | Hit@{args.top_k} = {np.mean(ranks <= args.top_k):.3f} "
@@ -133,9 +142,8 @@ def main() -> None:
     for t in THRESHOLDS:
         tp = int(((dup_top >= t) & found).sum())
         fp = int((other_top >= t).sum())
-        fn = len(pairs) - tp
         precision = tp / (tp + fp) if tp + fp else 0.0
-        recall = tp / len(pairs)
+        recall = tp / len(dup_rows)
         f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
         rows.append({"threshold": t, "precision": precision, "recall": recall, "f1": f1,
                      "false_alarm_rate": fp / len(other_rows)})

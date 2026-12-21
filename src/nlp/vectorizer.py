@@ -1,8 +1,9 @@
 """TF-IDF vectorization and artifact management for BugSense.
 
 Supports fitting, saving, loading, and transforming bug reports separately per
-software project (``vscode`` and ``firefox``) using scikit-learn's
-``TfidfVectorizer`` and ``joblib``.
+software project (``vscode``, ``firefox``, ``apache``, ``eclipse``, ``kde``,
+``chromium``, and ``firefox_android``) using scikit-learn's ``TfidfVectorizer``
+and ``joblib``.
 """
 
 from __future__ import annotations
@@ -26,7 +27,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
 DEFAULT_ARTIFACTS_DIR = PROJECT_ROOT / "artifacts"
 
-SUPPORTED_PROJECTS: Tuple[str, ...] = ("vscode", "firefox")
+SUPPORTED_PROJECTS: Tuple[str, ...] = (
+    "vscode",
+    "firefox",
+    "apache",
+    "eclipse",
+    "kde",
+    "chromium",
+    "firefox_android",
+)
 
 _PROJECT_ALIASES: Dict[str, str] = {
     "vscode": "vscode",
@@ -38,16 +47,45 @@ _PROJECT_ALIASES: Dict[str, str] = {
     "mozilla firefox": "firefox",
     "mozilla_firefox": "firefox",
     "mozilla-firefox": "firefox",
+    "apache": "apache",
+    "apache software foundation": "apache",
+    "eclipse": "eclipse",
+    "kde": "kde",
+    "chromium": "chromium",
+    "google chromium": "chromium",
+    "google_chromium": "chromium",
+    "google-chromium": "chromium",
+    "chrome": "chromium",
+    "google chrome": "chromium",
+    "google_chrome": "chromium",
+    "google-chrome": "chromium",
+    "firefox_android": "firefox_android",
+    "firefox-android": "firefox_android",
+    "firefox for android": "firefox_android",
+    "firefox_for_android": "firefox_android",
+    "firefox-for-android": "firefox_android",
+    "mozilla firefox for android": "firefox_android",
+    "fenix": "firefox_android",
 }
 
 DEFAULT_DATASET_RELATIVE_PATHS: Dict[str, Path] = {
     "vscode": Path("vscode") / "vscode_bugs_final.csv",
     "firefox": Path("firefox") / "firefox_bugs_final.csv",
+    "apache": Path("apache") / "apache_bugs_final.csv",
+    "eclipse": Path("eclipse") / "eclipse_bugs_final.csv",
+    "kde": Path("kde") / "kde_bugs_final.csv",
+    "chromium": Path("chromium") / "chromium_bugs_final.csv",
+    "firefox_android": Path("firefox_android") / "firefox_android_bugs_final.csv",
 }
 
 DEFAULT_ARTIFACT_FILENAMES: Dict[str, str] = {
     "vscode": "vscode_tfidf_vectorizer.joblib",
     "firefox": "firefox_tfidf_vectorizer.joblib",
+    "apache": "apache_tfidf_vectorizer.joblib",
+    "eclipse": "eclipse_tfidf_vectorizer.joblib",
+    "kde": "kde_tfidf_vectorizer.joblib",
+    "chromium": "chromium_tfidf_vectorizer.joblib",
+    "firefox_android": "firefox_android_tfidf_vectorizer.joblib",
 }
 
 REQUIRED_COLUMNS: Tuple[str, ...] = ("Summary", "Description")
@@ -78,7 +116,7 @@ class VectorizedReport:
 
 
 def normalize_project_name(project: str) -> str:
-    """Validate and normalize a project name to ``'vscode'`` or ``'firefox'``."""
+    """Validate and normalize a supported project name."""
     if not isinstance(project, str) or not project.strip():
         raise ValueError(
             f"Project name must be a non-empty string. Supported projects: {SUPPORTED_PROJECTS}."
@@ -138,7 +176,8 @@ def load_project_dataset(
         )
 
     try:
-        df = pd.read_csv(resolved_path)
+        # keep_default_na=False preserves literal technical text such as "null", "None", or "NaN"
+        df = pd.read_csv(resolved_path, keep_default_na=False)
     except pd.errors.EmptyDataError as exc:
         raise ValueError(
             f"Dataset file for project '{normalized}' contains no parseable data: {resolved_path}"
