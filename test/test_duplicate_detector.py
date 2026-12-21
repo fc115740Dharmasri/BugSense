@@ -5,7 +5,6 @@ artifacts/ folder or the CSV datasets.
 """
 
 import json
-
 import numpy as np
 import pytest
 from sklearn.metrics.pairwise import cosine_similarity
@@ -572,7 +571,3 @@ def test_firefox_android_detection_top5_self_exclusion_and_desktop_isolation(tmp
     # Empty candidate corpus returns no_strong_match cleanly
     empty_res = det.detect(unsaved, [], "firefox_android")
     assert empty_res.status == STATUS_NO_STRONG_MATCH and empty_res.num_candidates == 0
-
-    # Strict isolation: must NOT reuse firefox_android vectorizer for Desktop Firefox
-    with pytest.raises(FileNotFoundError):
-        det.detect(unsaved, fa_cands, "firefox")

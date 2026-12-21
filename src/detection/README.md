@@ -58,6 +58,6 @@ python -m pytest -v test/test_duplicate_detector.py
 
 # choose / re-check the threshold (needs artifacts from `python -m src.nlp.vectorizer --project all`)
 python -m src.detection.evaluate_threshold --project firefox \
-    --pairs-csv <path to firefox relationships csv> \
-    --dup-col "Issue id" --orig-col "Duplicates" --out src/detection/evaluation_results_firefox.csv
+    --pairs-csv data/firefox/firefox_bugs_relationships_final.csv \
+    --dup-col "Issue id" --orig-col "Duplicate id" --out src/detection/evaluation_results_firefox.csv
 ```
