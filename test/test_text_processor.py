@@ -57,3 +57,14 @@ def test_preprocess_reports_validates_length():
 
     with pytest.raises(ValueError, match="same length"):
         preprocess_reports(["Bug A"], ["Desc A", "Desc B"])
+
+
+def test_literal_null_none_nan_strings_preserved():
+    assert clean_text("null") == "null"
+    assert clean_text("None") == "none"
+    assert clean_text("NaN") == "nan"
+    assert preprocess_bug_report("null", "Crash when value is NaN in Chromium 472") == (
+        "null crash when value is nan in chromium 472"
+    )
+    assert preprocess_bug_report("null", None) == "null"
+    assert preprocess_bug_report("null", float("nan")) == "null"
