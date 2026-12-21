@@ -1,13 +1,24 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search, Plus, Eye } from "lucide-react";
 import "../styles/Style.css";
+
+const CATEGORIES = [
+  "Firefox",
+  "VS Code",
+  "Apache",
+  "Eclipse",
+  "KDE",
+  "Chromium",
+  "Firefox for Android",
+];
 
 const demoReports = [
   {
     id: "BUG-001",
     title: "Login button not responding",
     project: "Web Application",
+    category: "Firefox",
     status: "Duplicate",
     date: "2026-12-08",
   },
@@ -15,6 +26,7 @@ const demoReports = [
     id: "BUG-002",
     title: "Page loading takes too long",
     project: "Mobile Application",
+    category: "Firefox for Android",
     status: "Pending",
     date: "2026-12-07",
   },
@@ -22,6 +34,7 @@ const demoReports = [
     id: "BUG-003",
     title: "Invalid password error",
     project: "Admin Dashboard",
+    category: "VS Code",
     status: "New",
     date: "2026-12-06",
   },
@@ -29,6 +42,7 @@ const demoReports = [
     id: "BUG-004",
     title: "Profile image not updating",
     project: "Web Application",
+    category: "Chromium",
     status: "Duplicate",
     date: "2026-12-05",
   },
@@ -37,16 +51,23 @@ const demoReports = [
 function Reports() {
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("All");
   const [filter, setFilter] = useState("All");
 
+  const query = search.trim().toLowerCase();
   const filteredReports = demoReports.filter((report) => {
     const matchesSearch =
-      report.title.toLowerCase().includes(search.toLowerCase()) ||
-      report.id.toLowerCase().includes(search.toLowerCase());
+      !query ||
+      report.title.toLowerCase().includes(query) ||
+      report.id.toLowerCase().includes(query) ||
+      report.project.toLowerCase().includes(query);
+
+    const matchesCategory =
+      categoryFilter === "All" || report.category === categoryFilter;
 
     const matchesFilter = filter === "All" || report.status === filter;
 
-    return matchesSearch && matchesFilter;
+    return matchesSearch && matchesCategory && matchesFilter;
   });
 
   return (
@@ -70,11 +91,24 @@ function Reports() {
           <Search size={18} />
           <input
             type="text"
-            placeholder="Search reports..."
+            placeholder="Search by project, ID, or summary..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
+
+        <select
+          className="filter-select"
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+        >
+          <option value="All">All Categories</option>
+          {CATEGORIES.map((category) => (
+            <option key={category} value={category}>
+              {category}
+            </option>
+          ))}
+        </select>
 
         <select
           className="filter-select"
@@ -96,6 +130,7 @@ function Reports() {
                 <th>Report ID</th>
                 <th>Summary</th>
                 <th>Project</th>
+                <th>Category</th>
                 <th>Date</th>
                 <th>Status</th>
                 <th>Action</th>
@@ -108,6 +143,7 @@ function Reports() {
                   <td>{report.id}</td>
                   <td className="report-title-cell">{report.title}</td>
                   <td>{report.project}</td>
+                  <td>{report.category}</td>
                   <td>{report.date}</td>
                   <td>
                     <span className={`status ${
