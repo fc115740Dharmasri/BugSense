@@ -1,7 +1,9 @@
-import React from "react";
+import { useNavigate } from "react-router-dom";
 import { Search, Bell, ChevronDown } from "lucide-react";
 
 function Topbar() {
+  const navigate = useNavigate();
+
   return (
     <header className="topbar">
       <div className="topbar-search">
@@ -21,14 +23,20 @@ function Topbar() {
 
         <div className="topbar-divider"></div>
 
-        <div className="user-profile">
+        <button
+          type="button"
+          className="user-profile"
+          onClick={() => navigate("/profile")}
+          aria-label="Go to My Profile"
+          title="My Profile"
+        >
           <div className="user-avatar">U</div>
           <div className="user-details">
             <strong>User</strong>
             <span>Developer</span>
           </div>
           <ChevronDown size={17} />
-        </div>
+        </button>
       </div>
     </header>
   );

@@ -1,4 +1,3 @@
-import React from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -13,12 +12,14 @@ const matches = [
     id: "BUG-014",
     title: "Login button click event not working",
     project: "Web Application",
+    category: "Firefox",
     similarity: 96,
   },
   {
     id: "BUG-009",
     title: "User cannot login to the system",
     project: "Admin Dashboard",
+    category: "Firefox",
     similarity: 84,
   },
 ];
@@ -66,7 +67,7 @@ function Results() {
 
               <div className="matching-report-info">
                 <h3>{match.title}</h3>
-                <p>{match.id} · {match.project}</p>
+                <p>{match.id} · {match.project} · {match.category}</p>
               </div>
 
               <div className="similarity-area">

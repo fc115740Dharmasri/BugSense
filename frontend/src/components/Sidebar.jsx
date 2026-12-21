@@ -1,5 +1,4 @@
 
-import React from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
   Bug,
@@ -9,16 +8,14 @@ import {
   CopyCheck,
   PlusCircle,
   UserCircle,
-  UserPlus,
   LogOut,
 } from "lucide-react";
 
 const menuItems = [
   {
     name: "Dashboard",
-    path: "/",
+    path: "/dashboard",
     icon: LayoutDashboard,
-    end: true,
     color: "purple",
   },
   {
@@ -50,12 +47,6 @@ const menuItems = [
     path: "/profile",
     icon: UserCircle,
     color: "purple",
-  },
-  {
-    name: "Register",
-    path: "/register",
-    icon: UserPlus,
-    color: "green",
   },
 ];
 

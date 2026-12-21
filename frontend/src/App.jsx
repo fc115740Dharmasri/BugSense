@@ -1,5 +1,3 @@
-
-import React from "react";
 import {
   BrowserRouter,
   Routes,
@@ -9,6 +7,7 @@ import {
 
 import Layout from "./layouts/Layout";
 
+import Home from "./pages/Home";
 import Dashboard from "./pages/Dashboard";
 import Projects from "./pages/Projects";
 import NewReport from "./pages/NewReport";
@@ -24,29 +23,29 @@ function App() {
   return (
     <BrowserRouter>
       <Routes>
+        {/* Public Home Page */}
+        <Route path="/" element={<Home />} />
 
         {/* Authentication Pages */}
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
 
         {/* Main Application */}
-        <Route path="/" element={<Layout />}>
-          <Route index element={<Dashboard />} />
-          <Route path="projects" element={<Projects />} />
-          <Route path="new-report" element={<NewReport />} />
-          <Route path="reports" element={<Reports />} />
-          <Route path="results" element={<Results />} />
-
-          {/* New Pages */}
-          <Route path="profile" element={<Profile />} />
+        <Route element={<Layout />}>
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/projects" element={<Projects />} />
+          <Route path="/new-report" element={<NewReport />} />
+          <Route path="/reports" element={<Reports />} />
+          <Route path="/results" element={<Results />} />
+          <Route path="/profile" element={<Profile />} />
           <Route
-            path="projects/:projectId/members"
+            path="/projects/:projectId/members"
             element={<ProjectMembers />}
           />
-
-          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
 
+        {/* Fallback */}
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   );

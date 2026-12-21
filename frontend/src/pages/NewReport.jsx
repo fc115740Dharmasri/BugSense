@@ -1,5 +1,5 @@
 
-import React, { useState } from "react";
+import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   FileText,
@@ -101,9 +101,14 @@ function NewReport() {
               <option value="">Select Project Category</option>
               <option value="Firefox">Firefox</option>
               <option value="VS Code">VS Code</option>
+              <option value="Apache">Apache</option>
+              <option value="Eclipse">Eclipse</option>
+              <option value="KDE">KDE</option>
+              <option value="Chromium">Chromium</option>
+              <option value="Firefox for Android">Firefox for Android</option>
             </select>
 
-            <small>Select Firefox or VS Code.</small>
+            <small>Select a supported project category.</small>
           </div>
 
           {/* PROJECT NAME */}
