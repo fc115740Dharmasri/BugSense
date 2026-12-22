@@ -1,4 +1,5 @@
 
+import { useEffect, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
   Bug,
@@ -57,8 +58,32 @@ const menuItems = [
   },
 ];
 
+function isCollaborationAccount() {
+  try {
+    const raw = localStorage.getItem("bugsenseAccount");
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return parsed?.accountType === "collaboration";
+  } catch {
+    return false;
+  }
+}
+
 function Sidebar() {
   const navigate = useNavigate();
+  const [isCollab, setIsCollab] = useState(isCollaborationAccount);
+
+  useEffect(() => {
+    const syncAccount = () => {
+      setIsCollab(isCollaborationAccount());
+    };
+    window.addEventListener("bugsenseAccountUpdated", syncAccount);
+    window.addEventListener("storage", syncAccount);
+    return () => {
+      window.removeEventListener("bugsenseAccountUpdated", syncAccount);
+      window.removeEventListener("storage", syncAccount);
+    };
+  }, []);
 
   const handleLogout = () => {
     localStorage.removeItem("bugsenseLoggedIn");
@@ -97,7 +122,9 @@ function Sidebar() {
                 size={19}
                 className={`menu-icon ${item.color}`}
               />
-              <span>{item.name}</span>
+              <span>
+                {item.path === "/profile" && isCollab ? "Profiles" : item.name}
+              </span>
             </NavLink>
           );
         })}
