@@ -1,4 +1,3 @@
-import React from "react";
 import { useNavigate, Link } from "react-router-dom";
 import {
   FolderKanban,
@@ -7,7 +6,9 @@ import {
   PlusCircle,
   ArrowRight,
   Bug,
+  Layers,
 } from "lucide-react";
+import { PROJECT_CATEGORIES } from "../context/ProjectsContext";
 import "../styles/Style.css";
 
 function Dashboard() {
@@ -43,8 +44,8 @@ function Dashboard() {
         </div>
 
         <div className="stat-card">
-          <div className="stat-icon orange"><Bug /></div>
-          <div className="stat-info"><span>Pending Reports</span><h2>5</h2></div>
+          <div className="stat-icon orange"><Layers /></div>
+          <div className="stat-info"><span>Total Project Categories</span><h2>{PROJECT_CATEGORIES.length}</h2></div>
         </div>
       </div>
 

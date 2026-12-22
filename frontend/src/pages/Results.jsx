@@ -7,20 +7,38 @@ import {
 } from "lucide-react";
 import "../styles/Style.css";
 
-const matches = [
+const duplicatePairs = [
   {
-    id: "BUG-014",
-    title: "Login button click event not working",
-    project: "Web Application",
-    category: "Firefox",
+    pairId: 1,
     similarity: 96,
+    bugA: {
+      id: "BUG-001",
+      title: "Login button not responding",
+      project: "Web Application",
+      category: "Firefox",
+    },
+    bugB: {
+      id: "BUG-014",
+      title: "Login button click event not working",
+      project: "Web Application",
+      category: "Firefox",
+    },
   },
   {
-    id: "BUG-009",
-    title: "User cannot login to the system",
-    project: "Admin Dashboard",
-    category: "Firefox",
+    pairId: 2,
     similarity: 84,
+    bugA: {
+      id: "BUG-003",
+      title: "Invalid password error",
+      project: "Admin Dashboard",
+      category: "Firefox",
+    },
+    bugB: {
+      id: "BUG-009",
+      title: "User cannot login to the system",
+      project: "Admin Dashboard",
+      category: "Firefox",
+    },
   },
 ];
 
@@ -56,35 +74,61 @@ function Results() {
           </div>
 
           <div className="section-heading">
-            <h3>Matching Bug Reports ({matches.length})</h3>
+            <h3>Duplicate Pairs ({duplicatePairs.length})</h3>
           </div>
 
-          {matches.map((match) => (
-            <div className="matching-report" key={match.id}>
-              <div className="matching-report-icon">
-                <FileText size={20} />
-              </div>
-
-              <div className="matching-report-info">
-                <h3>{match.title}</h3>
-                <p>{match.id} · {match.project} · {match.category}</p>
-              </div>
-
-              <div className="similarity-area">
-                <div className="similarity-label">
-                  <span>Similarity</span>
-                  <span>{match.similarity}%</span>
+          {duplicatePairs.map((pair, index) => (
+            <div className="duplicate-pair-card" key={pair.pairId}>
+              <div className="duplicate-pair-header">
+                <div className="duplicate-pair-title">
+                  <h3>Duplicate Pair {index + 1}</h3>
+                  <span className="match-badge">Similar</span>
                 </div>
 
-                <div className="similarity-track">
-                  <div
-                    className="similarity-fill"
-                    style={{ width: `${match.similarity}%` }}
-                  />
+                <div className="similarity-area">
+                  <div className="similarity-label">
+                    <span>Similarity</span>
+                    <span>{pair.similarity}%</span>
+                  </div>
+
+                  <div className="similarity-track">
+                    <div
+                      className="similarity-fill"
+                      style={{ width: `${pair.similarity}%` }}
+                    />
+                  </div>
                 </div>
               </div>
 
-              <span className="match-badge">Similar</span>
+              <div className="duplicate-pair-reports">
+                <div className="duplicate-pair-item">
+                  <div className="matching-report-icon">
+                    <FileText size={20} />
+                  </div>
+                  <div className="matching-report-info">
+                    <h3>{pair.bugA.title}</h3>
+                    <p>
+                      {pair.bugA.id} · {pair.bugA.project} · {pair.bugA.category}
+                    </p>
+                  </div>
+                </div>
+
+                <span className="duplicate-pair-connector" aria-hidden="true">
+                  +
+                </span>
+
+                <div className="duplicate-pair-item">
+                  <div className="matching-report-icon">
+                    <FileText size={20} />
+                  </div>
+                  <div className="matching-report-info">
+                    <h3>{pair.bugB.title}</h3>
+                    <p>
+                      {pair.bugB.id} · {pair.bugB.project} · {pair.bugB.category}
+                    </p>
+                  </div>
+                </div>
+              </div>
             </div>
           ))}
         </>

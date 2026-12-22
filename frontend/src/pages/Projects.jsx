@@ -81,9 +81,9 @@ function Projects() {
 
       <div className="page-heading">
         <div>
-          <h1>Projects</h1>
+          <h1>Project Categories</h1>
           <p>
-            Select a project to submit and detect duplicate bug reports.
+            Select a project category to submit and detect duplicate bug reports.
           </p>
         </div>
       </div>
@@ -108,17 +108,36 @@ function Projects() {
                 <span>{project.reports.toLocaleString()} reports</span>
               </div>
 
-              <button
-                className="project-select-button"
-                onClick={() =>
-                  navigate("/new-report", {
-                    state: { projectName: project.name },
-                  })
-                }
-              >
-                Select Project
-                <ArrowRight size={15} />
-              </button>
+              <div className="project-card-actions">
+                <button
+                  type="button"
+                  className="project-select-button"
+                  onClick={() =>
+                    navigate("/new-report", {
+                      state: { projectName: project.name },
+                    })
+                  }
+                >
+                  Select Category
+                  <ArrowRight size={15} />
+                </button>
+
+                <button
+                  type="button"
+                  className="project-select-button"
+                  onClick={() =>
+                    navigate(
+                      `/reports?category=${encodeURIComponent(project.name)}`,
+                      {
+                        state: { selectedCategory: project.name },
+                      }
+                    )
+                  }
+                >
+                  View Reports
+                  <ArrowRight size={15} />
+                </button>
+              </div>
 
             </div>
           );
