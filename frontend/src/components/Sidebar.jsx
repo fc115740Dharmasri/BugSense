@@ -4,6 +4,7 @@ import {
   Bug,
   LayoutDashboard,
   FolderKanban,
+  Layers,
   FileText,
   CopyCheck,
   PlusCircle,
@@ -17,6 +18,12 @@ const menuItems = [
     path: "/dashboard",
     icon: LayoutDashboard,
     color: "purple",
+  },
+  {
+    name: "Project Categories",
+    path: "/project-categories",
+    icon: Layers,
+    color: "blue",
   },
   {
     name: "Projects",

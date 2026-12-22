@@ -7,26 +7,82 @@ import {
   Send,
   LoaderCircle,
   CheckCircle,
+  Plus,
 } from "lucide-react";
+import { PROJECT_CATEGORIES, useProjects } from "../context/ProjectsContext";
 
 import "../styles/Style.css";
+
+const CREATE_NEW_PROJECT_VALUE = "__create_new_project__";
 
 function NewReport() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { projects, nextProjectId, addProject } = useProjects();
 
-  const selectedCategory = location.state?.projectName || "";
+  const initialSelectedProjectName = location.state?.selectedProject || "";
+  const matchedInitialProject = initialSelectedProjectName
+    ? projects.find((p) => p.name === initialSelectedProjectName)
+    : null;
+  const selectedCategory =
+    location.state?.projectName || matchedInitialProject?.category || "";
 
   const [projectCategory, setProjectCategory] = useState(
     selectedCategory
   );
-  const [projectName, setProjectName] = useState("");
+  const [projectName, setProjectName] = useState(initialSelectedProjectName);
   const [summary, setSummary] = useState("");
   const [description, setDescription] = useState("");
+
+  const [showInlineCreate, setShowInlineCreate] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [newProjectCategory, setNewProjectCategory] = useState(
+    selectedCategory || "Firefox"
+  );
+  const [createError, setCreateError] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState("");
+
+  const handleProjectSelectChange = (e) => {
+    const value = e.target.value;
+    if (value === CREATE_NEW_PROJECT_VALUE) {
+      setShowInlineCreate(true);
+      setNewProjectName("");
+      setNewProjectCategory(projectCategory || "Firefox");
+      setCreateError("");
+      return;
+    }
+
+    setShowInlineCreate(false);
+    setCreateError("");
+    setProjectName(value);
+
+    const matched = projects.find((p) => p.name === value);
+    if (matched?.category) {
+      setProjectCategory(matched.category);
+    }
+  };
+
+  const handleInlineCreateProject = () => {
+    setCreateError("");
+    const result = addProject({
+      name: newProjectName,
+      category: newProjectCategory || projectCategory || "Firefox",
+    });
+
+    if (result.error) {
+      setCreateError(result.error);
+      return;
+    }
+
+    setProjectName(result.project.name);
+    setProjectCategory(result.project.category);
+    setNewProjectName("");
+    setShowInlineCreate(false);
+    setError("");
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -118,16 +174,88 @@ function NewReport() {
               Project <span>*</span>
             </label>
 
-            <input
-              type="text"
-              placeholder="Enter project name (e.g. Project 1)"
-              value={projectName}
-              onChange={(e) => setProjectName(e.target.value)}
-              required
-            />
+            <select
+              value={showInlineCreate ? CREATE_NEW_PROJECT_VALUE : projectName}
+              onChange={handleProjectSelectChange}
+              required={!showInlineCreate}
+            >
+              <option value="">Select Project</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.name}>
+                  {project.name} ({project.id} · {project.category})
+                </option>
+              ))}
+              <option value={CREATE_NEW_PROJECT_VALUE}>
+                + Create New Project
+              </option>
+            </select>
 
-            <small>Enter your project name.</small>
+            <small>Select an existing project or create a new one.</small>
           </div>
+
+          {showInlineCreate && (
+            <div className="form-card" style={{ marginBottom: 22, padding: 20 }}>
+              <div className="form-group">
+                <label>New Project ID</label>
+                <input type="text" value={nextProjectId} readOnly disabled />
+                <small>Automatically assigned Project ID.</small>
+              </div>
+
+              <div className="form-group">
+                <label>
+                  New Project Name <span>*</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Enter new project name"
+                  value={newProjectName}
+                  onChange={(e) => {
+                    setNewProjectName(e.target.value);
+                    setCreateError("");
+                  }}
+                />
+              </div>
+
+              <div className="form-group">
+                <label>
+                  Project Category <span>*</span>
+                </label>
+                <select
+                  value={newProjectCategory}
+                  onChange={(e) => setNewProjectCategory(e.target.value)}
+                >
+                  {PROJECT_CATEGORIES.map((category) => (
+                    <option key={category} value={category}>
+                      {category}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {createError && <div className="error-message">{createError}</div>}
+
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="cancel-button"
+                  onClick={() => {
+                    setShowInlineCreate(false);
+                    setCreateError("");
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={handleInlineCreateProject}
+                >
+                  <Plus size={15} />
+                  Create &amp; Select
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* SUMMARY */}
 

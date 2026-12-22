@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Search, Plus, Eye } from "lucide-react";
+import { useProjects } from "../context/ProjectsContext";
 import "../styles/Style.css";
 
 const CATEGORIES = [
@@ -50,9 +51,41 @@ const demoReports = [
 
 function Reports() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { projects } = useProjects();
+
+  const initialProjectFilter =
+    location.state?.selectedProject || searchParams.get("project") || "All";
+  const initialCategoryFilter =
+    location.state?.selectedCategory || searchParams.get("category") || "All";
+
   const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("All");
+  const [projectFilter, setProjectFilter] = useState(initialProjectFilter);
+  const [categoryFilter, setCategoryFilter] = useState(initialCategoryFilter);
   const [filter, setFilter] = useState("All");
+
+  const handleProjectFilterChange = (value) => {
+    setProjectFilter(value);
+    const nextParams = new URLSearchParams(searchParams);
+    if (value === "All") {
+      nextParams.delete("project");
+    } else {
+      nextParams.set("project", value);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const handleCategoryFilterChange = (value) => {
+    setCategoryFilter(value);
+    const nextParams = new URLSearchParams(searchParams);
+    if (value === "All") {
+      nextParams.delete("category");
+    } else {
+      nextParams.set("category", value);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
 
   const query = search.trim().toLowerCase();
   const filteredReports = demoReports.filter((report) => {
@@ -62,12 +95,17 @@ function Reports() {
       report.id.toLowerCase().includes(query) ||
       report.project.toLowerCase().includes(query);
 
+    const matchesProject =
+      projectFilter === "All" ||
+      report.project.trim().toLowerCase() ===
+        projectFilter.trim().toLowerCase();
+
     const matchesCategory =
       categoryFilter === "All" || report.category === categoryFilter;
 
     const matchesFilter = filter === "All" || report.status === filter;
 
-    return matchesSearch && matchesCategory && matchesFilter;
+    return matchesSearch && matchesProject && matchesCategory && matchesFilter;
   });
 
   return (
@@ -99,8 +137,21 @@ function Reports() {
 
         <select
           className="filter-select"
+          value={projectFilter}
+          onChange={(e) => handleProjectFilterChange(e.target.value)}
+        >
+          <option value="All">All Projects</option>
+          {projects.map((project) => (
+            <option key={project.id} value={project.name}>
+              {project.name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="filter-select"
           value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
+          onChange={(e) => handleCategoryFilterChange(e.target.value)}
         >
           <option value="All">All Categories</option>
           {CATEGORIES.map((category) => (
@@ -170,7 +221,13 @@ function Reports() {
           </table>
 
           {filteredReports.length === 0 && (
-            <div className="empty-state">No matching reports found.</div>
+            <div className="empty-state">
+              {projectFilter !== "All"
+                ? `No bug reports found for project "${projectFilter}".`
+                : categoryFilter !== "All"
+                ? `No bug reports found for category "${categoryFilter}".`
+                : "No matching reports found."}
+            </div>
           )}
         </div>
       </div>
