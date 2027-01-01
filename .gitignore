@@ -32,3 +32,13 @@ src/*
 
 test/*
 !test/.gitkeep
+!docs/BugSense_ERD.png
+!docs/database_erd.md
+
+# Pytest cache
+.pytest_cache/
+
+# Encrypted database backups
+backups/
+*.enc
+
