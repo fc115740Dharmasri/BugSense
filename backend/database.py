@@ -1,27 +1,36 @@
+
+from pathlib import Path
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-from backend import config
+# Project root directory
+BASE_DIR = Path(__file__).resolve().parent.parent
 
-_is_sqlite = config.DATABASE_URL.startswith("sqlite")
+# SQLite database file
+DATABASE_URL = f"sqlite:///{BASE_DIR / 'data' / 'bugsense.db'}"
+
+# Create database engine
 engine = create_engine(
-    config.DATABASE_URL,
-    connect_args={"check_same_thread": False} if _is_sqlite else {},
-    pool_pre_ping=True,
+    DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    echo=False
 )
 
-if _is_sqlite:
-    @event.listens_for(engine, "connect")
-    def _enable_foreign_keys(connection, _record):
-        connection.execute("PRAGMA foreign_keys=ON")
+# Enable foreign key constraints in SQLite
+@event.listens_for(engine, "connect")
+def enable_foreign_keys(dbapi_connection, connection_record):
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
 
-SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+# Database session
+SessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=engine
+)
 
-
+# Base class for database models
 class Base(DeclarativeBase):
     pass
-
-
-def get_db():
-    with SessionLocal() as db:
-        yield db
