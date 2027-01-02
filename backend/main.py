@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select, text
 
-from backend import config, models, nlp_service  # noqa: F401  (models registers the tables)
+from backend import config, models, nlp_service  # noqa: F401  (models registers all 15 tables)
 from backend.database import Base, SessionLocal, engine
 from backend.models import ProjectCategory
 from backend.routers import auth, bugs, categories, dashboard, profile, projects
@@ -20,10 +20,21 @@ log = logging.getLogger("bugsense")
 _SQLITE_LEADER_GUARD_TRIGGER = """
 CREATE TRIGGER IF NOT EXISTS trg_prevent_leader_delete
 BEFORE DELETE ON collaboration_members
+FOR EACH ROW
 WHEN OLD.is_leader = 1
-  AND EXISTS (SELECT 1 FROM collaboration_accounts WHERE collaboration_id = OLD.collaboration_id)
+  AND EXISTS (SELECT 1 FROM collaboration_accounts WHERE id = OLD.collaboration_id)
 BEGIN
-    SELECT RAISE(ABORT, 'Team Leader cannot be removed from an active collaboration account.');
+    SELECT RAISE(ABORT, 'Team leader cannot be deleted.');
+END;
+"""
+
+_SQLITE_LEADER_DEMOTION_TRIGGER = """
+CREATE TRIGGER IF NOT EXISTS trg_prevent_leader_demotion
+BEFORE UPDATE OF is_leader ON collaboration_members
+FOR EACH ROW
+WHEN OLD.is_leader = 1 AND NEW.is_leader = 0
+BEGIN
+    SELECT RAISE(ABORT, 'Team leader cannot be demoted.');
 END;
 """
 
@@ -34,6 +45,7 @@ def _init_database() -> None:
         if config.DATABASE_URL.startswith("sqlite"):
             with engine.begin() as conn:
                 conn.execute(text(_SQLITE_LEADER_GUARD_TRIGGER))
+                conn.execute(text(_SQLITE_LEADER_DEMOTION_TRIGGER))
     with SessionLocal() as db:
         categories.seed_categories(db)
 

@@ -1,13 +1,8 @@
 import { ShieldCheck } from "lucide-react";
 
-// eslint-disable-next-line react-refresh/only-export-components
-export function generateDemoOtp() {
-  return String(Math.floor(100000 + Math.random() * 900000));
-}
-
 function OtpVerificationStep({
   email,
-  demoOtp,
+  devOtp,
   otpInput,
   onOtpChange,
   onVerify,
@@ -15,13 +10,19 @@ function OtpVerificationStep({
   onBack,
   message,
   submitLabel = "Verify OTP",
+  submitting = false,
+  resending = false,
 }) {
   return (
     <form onSubmit={onVerify}>
       <div className="auth-message">
         Enter the 6-digit verification code sent to <strong>{email}</strong>.
-        <br />
-        <small>Demo OTP (frontend preview only): {demoOtp}</small>
+        {devOtp ? (
+          <>
+            <br />
+            <small>Local Dev OTP: {devOtp}</small>
+          </>
+        ) : null}
       </div>
 
       <div className="form-group">
@@ -44,8 +45,8 @@ function OtpVerificationStep({
 
       {message && <div className="auth-message">{message}</div>}
 
-      <button type="submit" className="auth-button">
-        {submitLabel}
+      <button type="submit" className="auth-button" disabled={submitting}>
+        {submitting ? "Verifying..." : submitLabel}
       </button>
 
       <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
@@ -54,14 +55,16 @@ function OtpVerificationStep({
           className="cancel-button"
           style={{ flex: 1 }}
           onClick={onResend}
+          disabled={resending || submitting}
         >
-          Resend OTP
+          {resending ? "Sending..." : "Resend OTP"}
         </button>
         <button
           type="button"
           className="cancel-button"
           style={{ flex: 1 }}
           onClick={onBack}
+          disabled={submitting}
         >
           Back
         </button>

@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.deps import AuthContext, get_auth_context, visible_project_ids_stmt
-from backend.models import (BugReport, Notification, Project, ProjectCategory)
+from backend.models import BugReport, Notification, Project, ProjectCategory
 from backend.routers.categories import seed_categories
 from backend.serializers import bug_row, iso, notification_json, project_json
 
@@ -17,19 +17,19 @@ def dashboard(ctx: AuthContext = Depends(get_auth_context), db: Session = Depend
     seed_categories(db)
     mine = visible_project_ids_stmt(ctx)
     projects = db.scalars(
-        select(Project).where(Project.project_id.in_(mine)).order_by(Project.project_id.desc())
+        select(Project).where(Project.id.in_(mine)).order_by(Project.id.desc())
     ).all()
     counts = dict(
         db.execute(
-            select(BugReport.detection_status, func.count())
+            select(BugReport.status, func.count())
             .where(BugReport.project_id.in_(mine))
-            .group_by(BugReport.detection_status)
+            .group_by(BugReport.status)
         ).all()
     )
     recent = db.scalars(
         select(BugReport)
         .where(BugReport.project_id.in_(mine))
-        .order_by(BugReport.updated_at.desc(), BugReport.bug_id.desc())
+        .order_by(BugReport.updated_at.desc(), BugReport.id.desc())
         .limit(10)
     ).all()
     total_categories = db.scalar(select(func.count()).select_from(ProjectCategory)) or 7
@@ -44,8 +44,8 @@ def dashboard(ctx: AuthContext = Depends(get_auth_context), db: Session = Depend
             {
                 **bug_row(b),
                 "updated_at": iso(b.updated_at),
-                "action": "updated" if b.updated_at > b.submitted_at else "submitted",
-                "by": b.submitted_by_name or b.submitter.full_name,
+                "action": "updated" if b.updated_at > b.created_at else "submitted",
+                "by": b.submitted_by_name or (b.submitter.full_name if b.submitter else "User"),
             }
             for b in recent
         ],
@@ -65,28 +65,30 @@ def global_search(
     mine = visible_project_ids_stmt(ctx)
     projects = db.scalars(
         select(Project)
+        .join(ProjectCategory, ProjectCategory.key == Project.category_key)
         .where(
-            Project.project_id.in_(mine),
+            Project.id.in_(mine),
             or_(
-                Project.project_name.icontains(term, autoescape=True),
-                Project.category.icontains(term, autoescape=True),
+                Project.name.icontains(term, autoescape=True),
+                ProjectCategory.display_name.icontains(term, autoescape=True),
+                Project.category_key.icontains(term, autoescape=True),
             ),
         )
-        .order_by(Project.project_id.desc())
+        .order_by(Project.id.desc())
         .limit(limit)
     ).all()
     reports = db.scalars(
         select(BugReport)
-        .join(Project, Project.project_id == BugReport.project_id)
+        .join(Project, Project.id == BugReport.project_id)
         .where(
             BugReport.project_id.in_(mine),
             or_(
                 BugReport.summary.icontains(term, autoescape=True),
                 BugReport.description.icontains(term, autoescape=True),
-                Project.project_name.icontains(term, autoescape=True),
+                Project.name.icontains(term, autoescape=True),
             ),
         )
-        .order_by(BugReport.submitted_at.desc())
+        .order_by(BugReport.created_at.desc())
         .limit(limit)
     ).all()
     return {
@@ -102,7 +104,7 @@ def list_notifications(
 ):
     if ctx.collaboration is not None:
         stmt = select(Notification).where(
-            Notification.collaboration_id == ctx.collaboration.collaboration_id
+            Notification.collaboration_id == ctx.collaboration.id
         )
     else:
         stmt = select(Notification).where(Notification.user_id == ctx.actor_user_id)
@@ -121,7 +123,7 @@ def mark_notification_read(
     if notif is None:
         raise HTTPException(404, "Notification not found.")
     allowed = (
-        (ctx.collaboration is not None and notif.collaboration_id == ctx.collaboration.collaboration_id)
+        (ctx.collaboration is not None and notif.collaboration_id == ctx.collaboration.id)
         or (ctx.collaboration is None and notif.user_id == ctx.actor_user_id)
     )
     if not allowed:

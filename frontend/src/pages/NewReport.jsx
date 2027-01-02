@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -6,11 +5,10 @@ import {
   ArrowLeft,
   Send,
   LoaderCircle,
-  CheckCircle,
   Plus,
 } from "lucide-react";
-import { PROJECT_CATEGORIES, useProjects } from "../context/ProjectsContext";
-
+import { useProjects } from "../context/ProjectsContext";
+import { apiRequest } from "../api/client";
 import "../styles/Style.css";
 
 const CREATE_NEW_PROJECT_VALUE = "__create_new_project__";
@@ -18,7 +16,13 @@ const CREATE_NEW_PROJECT_VALUE = "__create_new_project__";
 function NewReport() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { projects, nextProjectId, addProject } = useProjects();
+  const {
+    projects,
+    categoryNames,
+    summaryOnlyCategories,
+    nextProjectId,
+    addProject,
+  } = useProjects();
 
   const initialSelectedProjectName = location.state?.selectedProject || "";
   const matchedInitialProject = initialSelectedProjectName
@@ -27,30 +31,30 @@ function NewReport() {
   const selectedCategory =
     location.state?.projectName || matchedInitialProject?.category || "";
 
-  const [projectCategory, setProjectCategory] = useState(
-    selectedCategory
-  );
+  const [projectCategory, setProjectCategory] = useState(selectedCategory);
   const [projectName, setProjectName] = useState(initialSelectedProjectName);
   const [summary, setSummary] = useState("");
   const [description, setDescription] = useState("");
 
   const [showInlineCreate, setShowInlineCreate] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
-  const [newProjectCategory, setNewProjectCategory] = useState(
-    selectedCategory || "Firefox"
-  );
+  const [newProjectCategory, setNewProjectCategory] = useState(selectedCategory);
   const [createError, setCreateError] = useState("");
+  const [creatingProject, setCreatingProject] = useState(false);
 
   const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
   const [error, setError] = useState("");
+
+  const isSummaryOnly = summaryOnlyCategories.includes(projectCategory);
+  const effectiveInlineCategory =
+    newProjectCategory || projectCategory || categoryNames[0] || "";
 
   const handleProjectSelectChange = (e) => {
     const value = e.target.value;
     if (value === CREATE_NEW_PROJECT_VALUE) {
       setShowInlineCreate(true);
       setNewProjectName("");
-      setNewProjectCategory(projectCategory || "Firefox");
+      setNewProjectCategory(projectCategory || categoryNames[0] || "");
       setCreateError("");
       return;
     }
@@ -58,6 +62,7 @@ function NewReport() {
     setShowInlineCreate(false);
     setCreateError("");
     setProjectName(value);
+    setError("");
 
     const matched = projects.find((p) => p.name === value);
     if (matched?.category) {
@@ -65,12 +70,14 @@ function NewReport() {
     }
   };
 
-  const handleInlineCreateProject = () => {
+  const handleInlineCreateProject = async () => {
     setCreateError("");
-    const result = addProject({
+    setCreatingProject(true);
+    const result = await addProject({
       name: newProjectName,
-      category: newProjectCategory || projectCategory || "Firefox",
+      category: effectiveInlineCategory,
     });
+    setCreatingProject(false);
 
     if (result.error) {
       setCreateError(result.error);
@@ -84,29 +91,44 @@ function NewReport() {
     setError("");
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-
     setError("");
-    setSuccess(false);
 
-    if (!projectCategory || !projectName.trim() ||
-        !summary.trim() || !description.trim()) {
-      setError("Please fill in all required fields.");
+    const selectedProjectObj = projects.find((p) => p.name === projectName);
+    if (!projectCategory || !selectedProjectObj) {
+      setError("Please select a project and category (or create a new project).");
+      return;
+    }
+
+    if (!summary.trim()) {
+      setError("Please enter a bug summary.");
+      return;
+    }
+
+    if (!isSummaryOnly && !description.trim()) {
+      setError("Description is required for this project category.");
       return;
     }
 
     setLoading(true);
-
-    // Frontend demo submission
-    setTimeout(() => {
+    try {
+      const result = await apiRequest("/api/bugs", {
+        method: "POST",
+        body: {
+          project_id: selectedProjectObj.project_id,
+          summary: summary.trim(),
+          description: description.trim(),
+        },
+      });
+      navigate(`/results?bugId=${result.bug_id}`, {
+        state: { detectionResult: result },
+      });
+    } catch (err) {
+      setError(err.message || "Failed to submit bug report.");
+    } finally {
       setLoading(false);
-      setSuccess(true);
-
-      setProjectName("");
-      setSummary("");
-      setDescription("");
-    }, 1500);
+    }
   };
 
   return (
@@ -151,17 +173,23 @@ function NewReport() {
 
             <select
               value={projectCategory}
-              onChange={(e) => setProjectCategory(e.target.value)}
+              onChange={(e) => {
+                const nextCat = e.target.value;
+                setProjectCategory(nextCat);
+                setError("");
+                const matched = projects.find((p) => p.name === projectName);
+                if (matched && matched.category !== nextCat) {
+                  setProjectName("");
+                }
+              }}
               required
             >
               <option value="">Select Project Category</option>
-              <option value="Firefox">Firefox</option>
-              <option value="VS Code">VS Code</option>
-              <option value="Apache">Apache</option>
-              <option value="Eclipse">Eclipse</option>
-              <option value="KDE">KDE</option>
-              <option value="Chromium">Chromium</option>
-              <option value="Firefox for Android">Firefox for Android</option>
+              {categoryNames.map((category) => (
+                <option key={category} value={category}>
+                  {category}
+                </option>
+              ))}
             </select>
 
             <small>Select a supported project category.</small>
@@ -181,7 +209,7 @@ function NewReport() {
             >
               <option value="">Select Project</option>
               {projects.map((project) => (
-                <option key={project.id} value={project.name}>
+                <option key={project.project_id || project.id} value={project.name}>
                   {project.name} ({project.id} · {project.category})
                 </option>
               ))}
@@ -221,10 +249,10 @@ function NewReport() {
                   Project Category <span>*</span>
                 </label>
                 <select
-                  value={newProjectCategory}
+                  value={effectiveInlineCategory}
                   onChange={(e) => setNewProjectCategory(e.target.value)}
                 >
-                  {PROJECT_CATEGORIES.map((category) => (
+                  {categoryNames.map((category) => (
                     <option key={category} value={category}>
                       {category}
                     </option>
@@ -248,10 +276,11 @@ function NewReport() {
                 <button
                   type="button"
                   className="primary-button"
+                  disabled={creatingProject || !effectiveInlineCategory}
                   onClick={handleInlineCreateProject}
                 >
                   <Plus size={15} />
-                  Create &amp; Select
+                  {creatingProject ? "Creating..." : "Create & Select"}
                 </button>
               </div>
             </div>
@@ -269,18 +298,23 @@ function NewReport() {
               placeholder="Enter a short summary of the bug"
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
-              maxLength={150}
+              maxLength={500}
               required
             />
 
-            <small>{summary.length}/150 characters</small>
+            <small>{summary.length}/500 characters</small>
           </div>
 
           {/* DESCRIPTION */}
 
           <div className="form-group">
             <label>
-              Description <span>*</span>
+              Description {!isSummaryOnly && <span>*</span>}
+              {isSummaryOnly && (
+                <span style={{ color: "#64748b", fontWeight: 400, marginLeft: 6 }}>
+                  (Optional for {projectCategory} summary-only category)
+                </span>
+              )}
             </label>
 
             <textarea
@@ -288,24 +322,19 @@ function NewReport() {
               rows={6}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              required
+              required={!isSummaryOnly}
             />
 
             <small>
-              Provide steps to reproduce the bug and expected behaviour.
+              {isSummaryOnly
+                ? `${projectCategory} uses a summary-only corpus; you may leave description blank or add extra context.`
+                : "Provide steps to reproduce the bug and expected behaviour."}
             </small>
           </div>
 
           {error && (
             <div className="error-message">
               {error}
-            </div>
-          )}
-
-          {success && (
-            <div className="success-message">
-              <CheckCircle size={18} />
-              Demo submission completed. Backend integration is still pending.
             </div>
           )}
 
@@ -322,12 +351,12 @@ function NewReport() {
             <button
               type="submit"
               className="primary-button"
-              disabled={loading}
+              disabled={loading || creatingProject}
             >
               {loading ? (
                 <>
                   <LoaderCircle className="loading-icon" size={17} />
-                  Submitting...
+                  Analyzing...
                 </>
               ) : (
                 <>

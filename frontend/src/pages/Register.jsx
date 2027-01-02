@@ -1,14 +1,14 @@
-
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Bug, User, Users, Mail, Lock, Eye, EyeOff } from "lucide-react";
-import OtpVerificationStep, {
-  generateDemoOtp,
-} from "../components/OtpVerificationStep";
+import OtpVerificationStep from "../components/OtpVerificationStep";
+import { apiRequest } from "../api/client";
 import "../styles/Style.css";
 
-
 function Register() {
+  const [searchParams] = useSearchParams();
+  const nextParam = searchParams.get("next") || "";
+
   const [accountType, setAccountType] = useState("single");
 
   const [form, setForm] = useState({
@@ -32,15 +32,17 @@ function Register() {
   });
 
   const [message, setMessage] = useState("");
+  const [registered, setRegistered] = useState(false);
   const [visibleFields, setVisibleFields] = useState({});
 
-  // Frontend-only mock OTP state (replace with backend OTP API later)
   const [otpStep, setOtpStep] = useState(false);
   const [otpEmail, setOtpEmail] = useState("");
-  const [generatedOtp, setGeneratedOtp] = useState("");
+  const [devOtp, setDevOtp] = useState("");
   const [otpInput, setOtpInput] = useState("");
   const [otpMessage, setOtpMessage] = useState("");
   const [pendingAccountType, setPendingAccountType] = useState("single");
+  const [submitting, setSubmitting] = useState(false);
+  const [resending, setResending] = useState(false);
 
   const toggleVisibility = (field) => {
     setVisibleFields((prev) => ({ ...prev, [field]: !prev[field] }));
@@ -68,96 +70,126 @@ function Register() {
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value });
     setMessage("");
+    setRegistered(false);
   };
 
   const handleCollabChange = (e) => {
     setCollabForm({ ...collabForm, [e.target.name]: e.target.value });
     setMessage("");
+    setRegistered(false);
   };
 
-  const startOtpVerification = (email, type) => {
-    setOtpEmail(email.trim());
+  const requestRegistrationOtp = async (type) => {
+    const isCollab = type === "collaboration";
+    const email = (isCollab ? collabForm.leaderEmail : form.email).trim();
+    const payload = isCollab
+      ? {
+          email,
+          purpose: "collab_leader_register",
+          leader_username: collabForm.leaderUsername.trim(),
+          shared_username: collabForm.sharedUsername.trim(),
+        }
+      : {
+          email,
+          purpose: "single_register",
+          username: form.username.trim(),
+        };
+
+    const res = await apiRequest("/api/auth/otp/send", {
+      method: "POST",
+      auth: false,
+      body: payload,
+    });
+    setOtpEmail(res?.email || email);
+    setDevOtp(res?.dev_otp || "");
     setPendingAccountType(type);
-    setGeneratedOtp(generateDemoOtp());
     setOtpInput("");
     setOtpMessage("");
     setMessage("");
     setOtpStep(true);
   };
 
-  const handleResendOtp = () => {
-    setGeneratedOtp(generateDemoOtp());
-    setOtpInput("");
-    setOtpMessage("A new 6-digit demo OTP has been generated.");
+  const handleResendOtp = async () => {
+    setResending(true);
+    setOtpMessage("");
+    try {
+      await requestRegistrationOtp(pendingAccountType);
+      setOtpMessage("A new 6-digit verification code has been sent.");
+    } catch (err) {
+      setOtpMessage(err.message || "Unable to resend OTP.");
+    } finally {
+      setResending(false);
+    }
   };
 
-  const handleVerifyOtp = (e) => {
+  const handleVerifyOtp = async (e) => {
     e.preventDefault();
-    if (otpInput.trim() !== generatedOtp) {
-      setOtpMessage("Invalid OTP. Please enter the correct 6-digit code.");
+    setOtpMessage("");
+
+    if (otpInput.trim().length !== 6) {
+      setOtpMessage("Please enter the 6-digit verification code.");
       return;
     }
 
-    if (pendingAccountType === "collaboration") {
-      const trimmedTeamName = collabForm.teamName.trim();
-      const trimmedLeaderName = collabForm.leaderName.trim();
-      const trimmedLeaderEmail = collabForm.leaderEmail.trim();
-      const trimmedLeaderUsername = collabForm.leaderUsername.trim();
-      const trimmedSharedUsername = collabForm.sharedUsername.trim();
-
-      const collaborationAccount = {
-        accountType: "collaboration",
-        teamName: trimmedTeamName,
-        leaderName: trimmedLeaderName,
-        leaderEmail: trimmedLeaderEmail,
-        leaderUsername: trimmedLeaderUsername,
-        leaderPassword: collabForm.leaderPassword,
-        sharedUsername: trimmedSharedUsername,
-        sharedPassword: collabForm.sharedPassword,
-        isTeamLeader: true,
-        members: [
-          {
-            id: 1,
-            name: trimmedLeaderName,
-            email: trimmedLeaderEmail,
-            role: "Leader / Manager",
-            isLeader: true,
-            emailVerified: true,
+    setSubmitting(true);
+    try {
+      if (pendingAccountType === "collaboration") {
+        const res = await apiRequest("/api/auth/register/collaboration", {
+          method: "POST",
+          auth: false,
+          body: {
+            team_name: collabForm.teamName.trim(),
+            leader_name: collabForm.leaderName.trim(),
+            leader_email: collabForm.leaderEmail.trim(),
+            leader_username: collabForm.leaderUsername.trim(),
+            leader_password: collabForm.leaderPassword,
+            confirm_leader_password: collabForm.confirmLeaderPassword,
+            shared_username: collabForm.sharedUsername.trim(),
+            shared_password: collabForm.sharedPassword,
+            confirm_password: collabForm.confirmPassword,
+            otp: otpInput.trim(),
           },
-        ],
-      };
+        });
+        setOtpStep(false);
+        setDevOtp("");
+        setRegistered(true);
+        setMessage(
+          res?.message ||
+            "Leader email verified and collaboration account created. You can now log in."
+        );
+        return;
+      }
 
-      localStorage.setItem(
-        "bugsenseAccount",
-        JSON.stringify(collaborationAccount)
-      );
-      window.dispatchEvent(new Event("bugsenseAccountUpdated"));
-
+      const res = await apiRequest("/api/auth/register", {
+        method: "POST",
+        auth: false,
+        body: {
+          username: form.username.trim(),
+          full_name: form.name.trim(),
+          email: form.email.trim(),
+          password: form.password,
+          confirm_password: form.confirmPassword,
+          otp: otpInput.trim(),
+        },
+      });
       setOtpStep(false);
+      setDevOtp("");
+      setRegistered(true);
       setMessage(
-        "Leader email verified! Collaboration account created locally for frontend demonstration. Backend integration is pending."
+        res?.message ||
+          "Email verified and account created. You can now log in."
       );
-      return;
+    } catch (err) {
+      setOtpMessage(err.message || "Verification failed. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
-
-    localStorage.setItem(
-      "bugsenseAccount",
-      JSON.stringify({
-        accountType: "single",
-        email: form.email.trim(),
-        emailVerified: true,
-      })
-    );
-    window.dispatchEvent(new Event("bugsenseAccountUpdated"));
-
-    setOtpStep(false);
-    setMessage(
-      "Email verified and form validation successful. Account creation requires backend integration."
-    );
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setMessage("");
+    setRegistered(false);
 
     if (accountType === "collaboration") {
       if (!collabForm.leaderEmail.trim()) {
@@ -196,7 +228,14 @@ function Register() {
         return;
       }
 
-      startOtpVerification(collabForm.leaderEmail, "collaboration");
+      setSubmitting(true);
+      try {
+        await requestRegistrationOtp("collaboration");
+      } catch (err) {
+        setMessage(err.message || "Unable to send verification code.");
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
 
@@ -210,8 +249,19 @@ function Register() {
       return;
     }
 
-    startOtpVerification(form.email, "single");
+    setSubmitting(true);
+    try {
+      await requestRegistrationOtp("single");
+    } catch (err) {
+      setMessage(err.message || "Unable to send verification code.");
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const loginLink = nextParam
+    ? `/login?next=${encodeURIComponent(nextParam)}`
+    : "/login";
 
   return (
     <div className="auth-page">
@@ -228,7 +278,7 @@ function Register() {
         {otpStep ? (
           <OtpVerificationStep
             email={otpEmail}
-            demoOtp={generatedOtp}
+            devOtp={devOtp}
             otpInput={otpInput}
             onOtpChange={(val) => {
               setOtpInput(val);
@@ -241,6 +291,8 @@ function Register() {
               setOtpMessage("");
             }}
             message={otpMessage}
+            submitting={submitting}
+            resending={resending}
             submitLabel={
               pendingAccountType === "collaboration"
                 ? "Verify & Create Collaboration"
@@ -261,6 +313,7 @@ function Register() {
                 onClick={() => {
                   setAccountType("single");
                   setMessage("");
+                  setRegistered(false);
                 }}
               >
                 <User size={15} />
@@ -277,6 +330,7 @@ function Register() {
                 onClick={() => {
                   setAccountType("collaboration");
                   setMessage("");
+                  setRegistered(false);
                 }}
               >
                 <Users size={15} />
@@ -544,16 +598,30 @@ function Register() {
             </>
           )}
 
-          {message && <div className="auth-message">{message}</div>}
+          {message && (
+            <div className="auth-message">
+              {message}
+              {registered && (
+                <>
+                  {" "}
+                  <Link to={loginLink} style={{ fontWeight: 700 }}>
+                    Go to Login
+                  </Link>
+                </>
+              )}
+            </div>
+          )}
 
-          <button type="submit" className="auth-button">
-            Continue to Email Verification
+          <button type="submit" className="auth-button" disabled={submitting}>
+            {submitting
+              ? "Sending Verification Code..."
+              : "Continue to Email Verification"}
           </button>
         </form>
         )}
 
         <p className="auth-switch">
-          Already have an account? <Link to="/login">Login</Link>
+          Already have an account? <Link to={loginLink}>Login</Link>
         </p>
       </div>
     </div>

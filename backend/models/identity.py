@@ -1,4 +1,4 @@
-
+"""Identity, sessions, 6-digit email OTP, password reset, and shared login challenge models."""
 from sqlalchemy import (
     BigInteger,
     Integer,
@@ -12,6 +12,7 @@ from sqlalchemy import (
     Column,
     func,
 )
+from sqlalchemy.orm import relationship
 
 from backend.database import Base
 
@@ -36,7 +37,7 @@ class User(Base):
     )
 
     role = Column(
-        String(50),
+        String(80),
         nullable=False,
         default="Developer",
         server_default="Developer",
@@ -65,6 +66,13 @@ class User(Base):
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+    collaboration = relationship(
+        "CollaborationAccount",
+        back_populates="leader",
+        uselist=False,
+        foreign_keys="CollaborationAccount.leader_user_id",
     )
 
     __table_args__ = (
@@ -179,7 +187,11 @@ class OtpVerification(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "purpose IN ('registration', 'password_reset', 'collaboration_invitation')",
+            "purpose IN ("
+            "'single_register', 'collab_leader_register', 'shared_login', "
+            "'member_email_verify', 'password_reset', "
+            "'registration', 'collaboration_invitation'"
+            ")",
             name="ck_otp_purpose",
         ),
         CheckConstraint(
@@ -200,4 +212,40 @@ class OtpVerification(Base):
             "idx_otp_expires",
             "expires_at",
         ),
+    )
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+
+    token_hash = Column(String(64), primary_key=True)
+    user_id = Column(
+        ID_TYPE,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(
+        DateTime,
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class SharedLoginChallenge(Base):
+    __tablename__ = "shared_login_challenges"
+
+    token_hash = Column(String(64), primary_key=True)
+    collaboration_id = Column(
+        ID_TYPE,
+        ForeignKey("collaboration_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(
+        DateTime,
+        nullable=False,
+        server_default=func.now(),
     )

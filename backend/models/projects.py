@@ -1,4 +1,4 @@
-
+"""Project category, project workspace, project membership, and invitation ORM models."""
 from sqlalchemy import (
     Column,
     String,
@@ -15,8 +15,10 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.orm import relationship
 
 from backend.database import Base
+from backend.models.constants import KEY_TO_DISPLAY_CATEGORY
 from backend.models.identity import ID_TYPE
 
 
@@ -112,6 +114,8 @@ class Project(Base):
         nullable=False,
     )
 
+    description = Column(Text, nullable=True)
+
     owner_user_id = Column(
         ID_TYPE,
         ForeignKey("users.id", ondelete="RESTRICT"),
@@ -136,6 +140,13 @@ class Project(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+    owner = relationship("User", foreign_keys=[owner_user_id])
+    category_ref = relationship("ProjectCategory", foreign_keys=[category_key])
+
+    @property
+    def category_display(self) -> str:
+        return KEY_TO_DISPLAY_CATEGORY.get(self.category_key, self.category_key)
 
     __table_args__ = (
         CheckConstraint(
@@ -191,6 +202,8 @@ class ProjectMember(Base):
         server_default=func.now(),
     )
 
+    user = relationship("User", foreign_keys=[user_id])
+
     __table_args__ = (
         UniqueConstraint(
             "project_id",
@@ -240,9 +253,12 @@ class ProjectInvitation(Base):
         server_default=func.now(),
     )
 
+    project = relationship("Project", foreign_keys=[project_id])
+    inviter = relationship("User", foreign_keys=[invited_by_user_id])
+
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'accepted', 'revoked', 'expired')",
+            "status IN ('pending', 'accepted', 'cancelled', 'revoked', 'expired')",
             name="ck_project_invitation_status",
         ),
         Index(

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import {
   FolderKanban,
@@ -8,17 +9,40 @@ import {
   Bug,
   Layers,
 } from "lucide-react";
-import { PROJECT_CATEGORIES } from "../context/ProjectsContext";
+import { apiRequest } from "../api/client";
 import "../styles/Style.css";
 
 function Dashboard() {
   const navigate = useNavigate();
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  const reports = [
-    { title: "Login button not responding", project: "Web Application", status: "Duplicate" },
-    { title: "Page loading takes too long", project: "Mobile Application", status: "Pending" },
-    { title: "Invalid password error", project: "Admin Dashboard", status: "New" },
-  ];
+  useEffect(() => {
+    let active = true;
+    async function loadDashboard() {
+      setLoading(true);
+      setError("");
+      try {
+        const data = await apiRequest("/api/dashboard");
+        if (active && data) {
+          setSummary(data);
+        }
+      } catch (err) {
+        if (active) setError(err.message || "Unable to load dashboard summary.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    loadDashboard();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const reports = Array.isArray(summary?.recent_activity)
+    ? summary.recent_activity.slice(0, 5)
+    : [];
 
   return (
     <div className="dashboard-page">
@@ -27,25 +51,39 @@ function Dashboard() {
         <p>Welcome to BugSense. Monitor and manage your bug reports.</p>
       </div>
 
+      {error && <div className="error-message" style={{ marginBottom: 18 }}>{error}</div>}
+
       <div className="stats-grid">
         <div className="stat-card">
           <div className="stat-icon purple"><FolderKanban /></div>
-          <div className="stat-info"><span>Total Projects</span><h2>3</h2></div>
+          <div className="stat-info">
+            <span>Total Projects</span>
+            <h2>{loading ? "…" : (summary?.total_projects ?? 0)}</h2>
+          </div>
         </div>
 
         <div className="stat-card">
           <div className="stat-icon blue"><FileText /></div>
-          <div className="stat-info"><span>Total Bug Reports</span><h2>24</h2></div>
+          <div className="stat-info">
+            <span>Total Bug Reports</span>
+            <h2>{loading ? "…" : (summary?.total_bug_reports ?? 0)}</h2>
+          </div>
         </div>
 
         <div className="stat-card">
           <div className="stat-icon green"><CopyCheck /></div>
-          <div className="stat-info"><span>Duplicates Found</span><h2>8</h2></div>
+          <div className="stat-info">
+            <span>Duplicates Found</span>
+            <h2>{loading ? "…" : (summary?.duplicate_reports ?? 0)}</h2>
+          </div>
         </div>
 
         <div className="stat-card">
           <div className="stat-icon orange"><Layers /></div>
-          <div className="stat-info"><span>Total Project Categories</span><h2>{PROJECT_CATEGORIES.length}</h2></div>
+          <div className="stat-info">
+            <span>Total Project Categories</span>
+            <h2>{loading ? "…" : (summary?.total_project_categories ?? 0)}</h2>
+          </div>
         </div>
       </div>
 
@@ -56,24 +94,42 @@ function Dashboard() {
             <Link to="/reports">View All</Link>
           </div>
 
-          {reports.map((report, index) => (
-            <div className="recent-report" key={index}>
-              <div className="report-icon"><Bug size={19} /></div>
-              <div className="report-info">
-                <h4>{report.title}</h4>
-                <p>{report.project}</p>
-              </div>
-              <span className={`status ${
-                report.status === "Duplicate"
-                  ? "duplicate-status"
-                  : report.status === "Pending"
-                  ? "pending-status"
-                  : "new-status"
-              }`}>
-                {report.status}
-              </span>
+          {loading ? (
+            <div className="empty-state">Loading recent bug reports...</div>
+          ) : reports.length === 0 ? (
+            <div className="empty-state">
+              No bug reports submitted yet. Submit your first bug report to run
+              duplicate detection.
             </div>
-          ))}
+          ) : (
+            reports.map((report) => (
+              <div
+                className="recent-report"
+                key={report.bug_id}
+                onClick={() => navigate(`/results?bugId=${report.bug_id}`)}
+                style={{ cursor: "pointer" }}
+              >
+                <div className="report-icon"><Bug size={19} /></div>
+                <div className="report-info">
+                  <h4>{report.summary}</h4>
+                  <p>
+                    {report.project_name} · {report.category}
+                  </p>
+                </div>
+                <span
+                  className={`status ${
+                    report.status === "Duplicate"
+                      ? "duplicate-status"
+                      : report.status === "Pending"
+                      ? "pending-status"
+                      : "new-status"
+                  }`}
+                >
+                  {report.status}
+                </span>
+              </div>
+            ))
+          )}
         </section>
 
         <section className="dashboard-card">

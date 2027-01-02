@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
@@ -29,7 +29,7 @@ class AuthContext:
     @property
     def actor_user_id(self) -> int:
         if self.user is not None:
-            return self.user.user_id
+            return self.user.id
         if self.collaboration is not None:
             return self.collaboration.leader_user_id
         raise HTTPException(401, "Invalid session.")
@@ -53,7 +53,12 @@ def get_auth_context(
     token: str = Depends(get_token),
     db: Session = Depends(get_db),
 ) -> AuthContext:
-    session = db.get(UserSession, hash_token(token))
+    session = db.scalar(
+        select(UserSession).where(
+            UserSession.token_jti == hash_token(token),
+            UserSession.revoked_at.is_(None),
+        )
+    )
     if session is None or session.expires_at < utcnow():
         raise HTTPException(401, "Your session has expired. Please log in again.")
 
@@ -66,8 +71,8 @@ def get_auth_context(
         if not session.is_team_leader:
             member = db.scalar(
                 select(CollaborationMember).where(
-                    CollaborationMember.collaboration_id == collab.collaboration_id,
-                    CollaborationMember.email == (session.active_member_email or "").lower(),
+                    CollaborationMember.collaboration_id == collab.id,
+                    func.lower(CollaborationMember.email) == (session.active_member_email or "").lower(),
                 )
             )
             if member is None or not member.email_verified:
@@ -118,12 +123,12 @@ def require_collab_leader(ctx: AuthContext = Depends(require_collab)) -> AuthCon
 def visible_project_ids_stmt(ctx: AuthContext):
     """Subquery selecting project_ids accessible in the current workspace."""
     if ctx.collaboration is not None:
-        return select(Project.project_id).where(
-            Project.collaboration_id == ctx.collaboration.collaboration_id
+        return select(Project.id).where(
+            Project.collaboration_id == ctx.collaboration.id
         )
     return (
         select(ProjectMember.project_id)
-        .join(Project, Project.project_id == ProjectMember.project_id)
+        .join(Project, Project.id == ProjectMember.project_id)
         .where(
             ProjectMember.user_id == ctx.actor_user_id,
             Project.collaboration_id.is_(None),
@@ -137,7 +142,7 @@ def require_member(db: Session, project_id: int, ctx: AuthContext) -> tuple[Proj
     if project is None:
         raise HTTPException(404, "Project not found.")
     if ctx.collaboration is not None:
-        if project.collaboration_id != ctx.collaboration.collaboration_id:
+        if project.collaboration_id != ctx.collaboration.id:
             raise HTTPException(404, "Project not found.")
         return project, ("Owner" if ctx.is_team_leader else "Member")
     membership = db.scalar(
@@ -148,7 +153,7 @@ def require_member(db: Session, project_id: int, ctx: AuthContext) -> tuple[Proj
     )
     if membership is None or project.collaboration_id is not None:
         raise HTTPException(404, "Project not found.")
-    return project, membership.project_role
+    return project, membership.role
 
 
 def require_owner(db: Session, project_id: int, ctx: AuthContext) -> Project:

@@ -1,44 +1,21 @@
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
-
-const STORAGE_KEY = "bugsense_projects";
-
-const INITIAL_PROJECTS = [
-  { id: "PRJ-001", name: "Web Application", category: "Firefox" },
-  { id: "PRJ-002", name: "Mobile Application", category: "Firefox for Android" },
-  { id: "PRJ-003", name: "Admin Dashboard", category: "VS Code" },
-];
-
-// eslint-disable-next-line react-refresh/only-export-components
-export const PROJECT_CATEGORIES = [
-  "Firefox",
-  "VS Code",
-  "Apache",
-  "Eclipse",
-  "KDE",
-  "Chromium",
-  "Firefox for Android",
-];
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { apiRequest, getAuthToken } from "../api/client";
 
 const ProjectsContext = createContext(null);
-
-function loadInitialProjects() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return INITIAL_PROJECTS;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed;
-    }
-    return INITIAL_PROJECTS;
-  } catch {
-    return INITIAL_PROJECTS;
-  }
-}
 
 function generateNextProjectId(projects) {
   let maxNum = 0;
   for (const project of projects) {
-    const match = String(project.id || "").match(/(\d+)$/);
+    const match = String(project.id || project.project_code || "").match(
+      /(\d+)$/
+    );
     if (match) {
       const num = parseInt(match[1], 10);
       if (num > maxNum) maxNum = num;
@@ -48,52 +25,168 @@ function generateNextProjectId(projects) {
 }
 
 export function ProjectsProvider({ children }) {
-  const [projects, setProjects] = useState(loadInitialProjects);
+  const [projects, setProjects] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
+  const [categoriesError, setCategoriesError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const refreshCategories = useCallback(async () => {
+    setCategoriesLoading(true);
+    setCategoriesError("");
+    try {
+      const data = await apiRequest("/api/categories", { auth: false });
+      setCategories(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setCategories([]);
+      setCategoriesError(err.message || "Unable to load project categories.");
+    } finally {
+      setCategoriesLoading(false);
+    }
+  }, []);
+
+  const refreshProjects = useCallback(async () => {
+    if (!getAuthToken()) {
+      setProjects([]);
+      return [];
+    }
+    setLoading(true);
+    try {
+      const data = await apiRequest("/api/projects");
+      const list = Array.isArray(data) ? data : [];
+      setProjects(list);
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      refreshCategories();
+      refreshProjects();
+    }, 0);
+    const handleAccountChange = () => {
+      refreshProjects();
+    };
+    window.addEventListener("bugsenseAccountUpdated", handleAccountChange);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("bugsenseAccountUpdated", handleAccountChange);
+    };
+  }, [refreshCategories, refreshProjects]);
+
+  const categoryNames = useMemo(
+    () => categories.map((c) => c.name),
+    [categories]
+  );
+
+  const summaryOnlyCategories = useMemo(
+    () => categories.filter((c) => c.has_descriptions === false).map((c) => c.name),
+    [categories]
+  );
 
   const nextProjectId = useMemo(
     () => generateNextProjectId(projects),
     [projects]
   );
 
-  const addProject = useCallback(
-    ({ name, category }) => {
-      const trimmedName = String(name || "").trim();
-      const trimmedCategory = String(category || "").trim();
+  const addProject = useCallback(async ({ name, category, description }) => {
+    const trimmedName = String(name || "").trim();
+    const trimmedCategory = String(category || "").trim();
 
-      if (!trimmedName) {
-        return { error: "Please enter a project name." };
-      }
-      if (!trimmedCategory) {
-        return { error: "Please select a project category." };
-      }
-      const exists = projects.some(
-        (p) => p.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    if (!trimmedName) {
+      return { error: "Please enter a project name." };
+    }
+    if (!trimmedCategory) {
+      return { error: "Please select a project category." };
+    }
+
+    try {
+      const created = await apiRequest("/api/projects", {
+        method: "POST",
+        body: {
+          project_name: trimmedName,
+          category: trimmedCategory,
+          description: description !== undefined ? String(description).trim() || null : null,
+        },
+      });
+      setProjects((prev) => [...prev, created]);
+      return { project: created };
+    } catch (err) {
+      return { error: err.message || "Failed to create project." };
+    }
+  }, []);
+
+  const updateProject = useCallback(async (projectId, { name, description }) => {
+    const trimmedName = String(name || "").trim();
+    if (!trimmedName) {
+      return { error: "Please enter a project name." };
+    }
+    try {
+      const updated = await apiRequest(`/api/projects/${projectId}`, {
+        method: "PATCH",
+        body: {
+          project_name: trimmedName,
+          description: description !== undefined ? String(description).trim() || null : null,
+        },
+      });
+      setProjects((prev) =>
+        prev.map((p) =>
+          Number(p.project_id) === Number(projectId) ? updated : p
+        )
       );
-      if (exists) {
-        return { error: `A project named "${trimmedName}" already exists.` };
-      }
+      return { project: updated };
+    } catch (err) {
+      return { error: err.message || "Failed to update project." };
+    }
+  }, []);
 
-      const newProject = {
-        id: generateNextProjectId(projects),
-        name: trimmedName,
-        category: trimmedCategory,
-      };
-
-      const updated = [...projects, newProject];
-      setProjects(updated);
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-      } catch {
-        // Ignore storage errors
-      }
-      return { project: newProject };
-    },
-    [projects]
-  );
+  const deleteProject = useCallback(async (projectId) => {
+    try {
+      await apiRequest(`/api/projects/${projectId}`, { method: "DELETE" });
+      setProjects((prev) =>
+        prev.filter((p) => Number(p.project_id) !== Number(projectId))
+      );
+      return { ok: true };
+    } catch (err) {
+      return { error: err.message || "Failed to delete project." };
+    }
+  }, []);
 
   const value = useMemo(
-    () => ({ projects, nextProjectId, addProject }),
-    [projects, nextProjectId, addProject]
+    () => ({
+      projects,
+      categories,
+      categoryNames,
+      summaryOnlyCategories,
+      categoriesLoading,
+      categoriesError,
+      loading,
+      nextProjectId,
+      refreshCategories,
+      refreshProjects,
+      addProject,
+      updateProject,
+      deleteProject,
+    }),
+    [
+      projects,
+      categories,
+      categoryNames,
+      summaryOnlyCategories,
+      categoriesLoading,
+      categoriesError,
+      loading,
+      nextProjectId,
+      refreshCategories,
+      refreshProjects,
+      addProject,
+      updateProject,
+      deleteProject,
+    ]
   );
 
   return (

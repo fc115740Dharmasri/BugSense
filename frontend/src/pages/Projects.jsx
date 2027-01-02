@@ -1,4 +1,3 @@
-
 import { useNavigate } from "react-router-dom";
 import {
   FolderKanban,
@@ -10,71 +9,29 @@ import {
   Globe,
   Smartphone,
   ArrowRight,
+  RefreshCw,
 } from "lucide-react";
-
+import { useProjects } from "../context/ProjectsContext";
 import "../styles/Style.css";
 
-const projects = [
-  {
-    name: "Firefox",
-    description:
-      "Submit and detect duplicate bug reports related to the Mozilla Firefox browser.",
-    reports: 24226,
-    icon: Bug,
-    color: "purple",
-  },
-  {
-    name: "VS Code",
-    description:
-      "Submit and detect duplicate bug reports related to Visual Studio Code.",
-    reports: 32575,
-    icon: Code,
-    color: "blue",
-  },
-  {
-    name: "Apache",
-    description:
-      "Submit and detect duplicate bug reports related to Apache Software Foundation projects.",
-    reports: 43988,
-    icon: Server,
-    color: "green",
-  },
-  {
-    name: "Eclipse",
-    description:
-      "Submit and detect duplicate bug reports related to the Eclipse IDE and platform.",
-    reports: 503063,
-    icon: Layers,
-    color: "purple",
-  },
-  {
-    name: "KDE",
-    description:
-      "Submit and detect duplicate bug reports related to the KDE desktop and applications.",
-    reports: 363780,
-    icon: Monitor,
-    color: "blue",
-  },
-  {
-    name: "Chromium",
-    description:
-      "Submit and detect duplicate bug reports related to the Google Chrome / Chromium browser.",
-    reports: 382911,
-    icon: Globe,
-    color: "green",
-  },
-  {
-    name: "Firefox for Android",
-    description:
-      "Submit and detect duplicate bug reports related to Mozilla Firefox for Android.",
-    reports: 24435,
-    icon: Smartphone,
-    color: "purple",
-  },
-];
+const CATEGORY_ICONS = {
+  firefox: Bug,
+  vscode: Code,
+  apache: Server,
+  eclipse: Layers,
+  kde: Monitor,
+  chromium: Globe,
+  firefox_android: Smartphone,
+};
 
 function Projects() {
   const navigate = useNavigate();
+  const {
+    categories,
+    categoriesLoading,
+    categoriesError,
+    refreshCategories,
+  } = useProjects();
 
   return (
     <div className="projects-page">
@@ -88,61 +45,87 @@ function Projects() {
         </div>
       </div>
 
-      <div className="projects-grid">
-        {projects.map((project) => {
-          const Icon = project.icon;
+      {categoriesError && (
+        <div className="reports-table-card" style={{ padding: 20, marginBottom: 20 }}>
+          <div className="error-message" style={{ marginBottom: 12 }}>
+            {categoriesError}
+          </div>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={refreshCategories}
+          >
+            <RefreshCw size={15} />
+            Retry Loading Categories
+          </button>
+        </div>
+      )}
 
-          return (
-            <div className="project-card" key={project.name}>
+      {categoriesLoading && categories.length === 0 ? (
+        <div className="reports-table-card">
+          <div className="empty-state">Loading project categories...</div>
+        </div>
+      ) : categories.length === 0 && !categoriesError ? (
+        <div className="reports-table-card">
+          <div className="empty-state">No project categories available.</div>
+        </div>
+      ) : (
+        <div className="projects-grid">
+          {categories.map((project) => {
+            const Icon = CATEGORY_ICONS[project.key] || Layers;
 
-              <div className={`project-icon ${project.color}`}>
-                <Icon size={25} />
+            return (
+              <div className="project-card" key={project.key}>
+
+                <div className={`project-icon ${project.color || "purple"}`}>
+                  <Icon size={25} />
+                </div>
+
+                <h3>{project.name}</h3>
+
+                <p>{project.description}</p>
+
+                <div className="project-meta">
+                  <FolderKanban size={15} />
+                  <span>{Number(project.reports || 0).toLocaleString()} reports</span>
+                </div>
+
+                <div className="project-card-actions">
+                  <button
+                    type="button"
+                    className="project-select-button"
+                    onClick={() =>
+                      navigate("/new-report", {
+                        state: { projectName: project.name },
+                      })
+                    }
+                  >
+                    Select Category
+                    <ArrowRight size={15} />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="project-select-button"
+                    onClick={() =>
+                      navigate(
+                        `/reports?category=${encodeURIComponent(project.name)}`,
+                        {
+                          state: { selectedCategory: project.name },
+                        }
+                      )
+                    }
+                  >
+                    View Reports
+                    <ArrowRight size={15} />
+                  </button>
+                </div>
+
               </div>
-
-              <h3>{project.name}</h3>
-
-              <p>{project.description}</p>
-
-              <div className="project-meta">
-                <FolderKanban size={15} />
-                <span>{project.reports.toLocaleString()} reports</span>
-              </div>
-
-              <div className="project-card-actions">
-                <button
-                  type="button"
-                  className="project-select-button"
-                  onClick={() =>
-                    navigate("/new-report", {
-                      state: { projectName: project.name },
-                    })
-                  }
-                >
-                  Select Category
-                  <ArrowRight size={15} />
-                </button>
-
-                <button
-                  type="button"
-                  className="project-select-button"
-                  onClick={() =>
-                    navigate(
-                      `/reports?category=${encodeURIComponent(project.name)}`,
-                      {
-                        state: { selectedCategory: project.name },
-                      }
-                    )
-                  }
-                >
-                  View Reports
-                  <ArrowRight size={15} />
-                </button>
-              </div>
-
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
     </div>
   );

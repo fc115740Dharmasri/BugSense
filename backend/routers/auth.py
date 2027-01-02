@@ -4,7 +4,7 @@ Unified Login (Single, Team Leader, 3-Step Shared Account OTP), Session & Passwo
 from datetime import timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -13,7 +13,7 @@ from backend.database import get_db
 from backend.deps import AuthContext, get_auth_context, get_token
 from backend.models import (CollaborationAccount, CollaborationMember,
                             PasswordResetToken, SharedLoginChallenge, User,
-                            UserProfile, UserSession, utcnow)
+                            UserSession, utcnow)
 from backend.schemas import (CollaborationRegisterIn, ForgotPasswordIn,
                              LoginIn, OtpSendIn, RegisterIn, ResetPasswordIn,
                              SharedRequestOtpIn, SharedVerifyOtpIn)
@@ -26,11 +26,11 @@ reset_limiter = security.RateLimiter(limit=5, window_seconds=15 * 60)
 
 def _username_taken(db: Session, username: str) -> bool:
     u = username.strip().lower()
-    if db.scalar(select(User.user_id).where(User.username == u)):
+    if db.scalar(select(User.id).where(func.lower(User.username) == u)):
         return True
     if db.scalar(
-        select(CollaborationAccount.collaboration_id).where(
-            CollaborationAccount.shared_username == u
+        select(CollaborationAccount.id).where(
+            func.lower(CollaborationAccount.shared_username) == u
         )
     ):
         return True
@@ -45,7 +45,7 @@ def send_otp(data: OtpSendIn, db: Session = Depends(get_db)):
     if data.purpose == "single_register":
         if data.username and _username_taken(db, data.username):
             raise HTTPException(409, "Username is already taken.")
-        if db.scalar(select(User.user_id).where(User.email == email)):
+        if db.scalar(select(User.id).where(func.lower(User.email) == email)):
             raise HTTPException(409, "Email is already registered.")
     elif data.purpose == "collab_leader_register":
         if data.leader_username and _username_taken(db, data.leader_username):
@@ -58,7 +58,7 @@ def send_otp(data: OtpSendIn, db: Session = Depends(get_db)):
             and data.leader_username.strip().lower() == data.shared_username.strip().lower()
         ):
             raise HTTPException(422, "Leader username and shared username must be different.")
-        if db.scalar(select(User.user_id).where(User.email == email)):
+        if db.scalar(select(User.id).where(func.lower(User.email) == email)):
             raise HTTPException(409, "Leader email is already registered.")
 
     code, expires_in = otp_service.issue_otp(db, email=email, purpose=data.purpose)
@@ -78,7 +78,7 @@ def register(data: RegisterIn, db: Session = Depends(get_db)):
     email = data.email.lower()
     if _username_taken(db, data.username):
         raise HTTPException(409, "Username is already taken.")
-    if db.scalar(select(User).where(User.email == email)):
+    if db.scalar(select(User).where(func.lower(User.email) == email)):
         raise HTTPException(409, "Email is already registered.")
 
     verified = False
@@ -97,9 +97,12 @@ def register(data: RegisterIn, db: Session = Depends(get_db)):
         email=email,
         password_hash=security.hash_password(data.password),
         account_type="single",
+        role="Developer",
+        about="",
         email_verified=verified,
         email_verified_at=now if verified else None,
-        profile=UserProfile(role="Developer", about_me=""),
+        created_at=now,
+        updated_at=now,
     )
     db.add(user)
     try:
@@ -127,7 +130,7 @@ def register_collaboration(data: CollaborationRegisterIn, db: Session = Depends(
         raise HTTPException(409, "Leader username is already taken.")
     if _username_taken(db, shared_username):
         raise HTTPException(409, "Shared username is already taken.")
-    if db.scalar(select(User).where(User.email == leader_email)):
+    if db.scalar(select(User).where(func.lower(User.email) == leader_email)):
         raise HTTPException(409, "Leader email is already registered.")
 
     otp_service.verify_and_consume_otp(
@@ -141,18 +144,21 @@ def register_collaboration(data: CollaborationRegisterIn, db: Session = Depends(
         email=leader_email,
         password_hash=security.hash_password(data.leader_password),
         account_type="collaboration_leader",
+        role="Leader / Manager",
+        about="",
         email_verified=True,
         email_verified_at=now,
-        profile=UserProfile(role="Leader / Manager", about_me=""),
+        created_at=now,
+        updated_at=now,
     )
     db.add(leader_user)
     db.flush()
 
     collab = CollaborationAccount(
-        leader_user_id=leader_user.user_id,
+        leader_user_id=leader_user.id,
         team_name=data.team_name,
-        team_title="",
-        team_description="",
+        title="",
+        description="",
         team_picture=None,
         shared_username=shared_username,
         shared_password_hash=security.hash_password(data.shared_password),
@@ -163,8 +169,8 @@ def register_collaboration(data: CollaborationRegisterIn, db: Session = Depends(
     db.flush()
 
     leader_member = CollaborationMember(
-        collaboration_id=collab.collaboration_id,
-        user_id=leader_user.user_id,
+        collaboration_id=collab.id,
+        user_id=leader_user.id,
         name=data.leader_name,
         email=leader_email,
         role="Leader / Manager",
@@ -200,7 +206,7 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
     login_limiter.check(key)
 
     # Path 1 & 2: Individual User or Collaboration Team Leader
-    user = db.scalar(select(User).where(User.username == username))
+    user = db.scalar(select(User).where(func.lower(User.username) == username))
     if user is not None:
         if not security.verify_password(data.password, user.password_hash):
             login_limiter.add(key)
@@ -209,19 +215,21 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
 
         collab = db.scalar(
             select(CollaborationAccount).where(
-                CollaborationAccount.leader_user_id == user.user_id
+                CollaborationAccount.leader_user_id == user.id
             )
         )
+        now = utcnow()
         token = security.new_token()
-        db.execute(delete(UserSession).where(UserSession.expires_at < utcnow()))
+        db.execute(delete(UserSession).where(UserSession.expires_at < now))
         db.add(
             UserSession(
-                token_hash=security.hash_token(token),
-                user_id=user.user_id,
-                collaboration_id=collab.collaboration_id if collab else None,
+                token_jti=security.hash_token(token),
+                user_id=user.id,
+                collaboration_id=collab.id if collab else None,
                 is_team_leader=bool(collab is not None),
                 active_member_email=user.email,
-                expires_at=utcnow() + timedelta(hours=config.SESSION_HOURS),
+                expires_at=now + timedelta(hours=config.SESSION_HOURS),
+                created_at=now,
             )
         )
         db.commit()
@@ -246,7 +254,9 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
 
     # Path 3: Shared Collaboration Account Credentials -> MUST NOT issue full session yet
     collab = db.scalar(
-        select(CollaborationAccount).where(CollaborationAccount.shared_username == username)
+        select(CollaborationAccount).where(
+            func.lower(CollaborationAccount.shared_username) == username
+        )
     )
     if collab is not None:
         if not security.verify_password(data.password, collab.shared_password_hash):
@@ -261,7 +271,7 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
         db.add(
             SharedLoginChallenge(
                 token_hash=security.hash_token(challenge_token),
-                collaboration_id=collab.collaboration_id,
+                collaboration_id=collab.id,
                 expires_at=now + timedelta(seconds=ttl_seconds),
                 created_at=now,
             )
@@ -302,7 +312,7 @@ def shared_login_request_otp(data: SharedRequestOtpIn, db: Session = Depends(get
     member = db.scalar(
         select(CollaborationMember).where(
             CollaborationMember.collaboration_id == challenge.collaboration_id,
-            CollaborationMember.email == email,
+            func.lower(CollaborationMember.email) == email,
         )
     )
     if member is None:
@@ -342,7 +352,7 @@ def shared_login_verify_otp(data: SharedVerifyOtpIn, db: Session = Depends(get_d
     member = db.scalar(
         select(CollaborationMember).where(
             CollaborationMember.collaboration_id == challenge.collaboration_id,
-            CollaborationMember.email == email,
+            func.lower(CollaborationMember.email) == email,
         )
     )
     if member is None or not member.email_verified:
@@ -364,16 +374,18 @@ def shared_login_verify_otp(data: SharedVerifyOtpIn, db: Session = Depends(get_d
     )
 
     collab = db.get(CollaborationAccount, challenge.collaboration_id)
+    now = utcnow()
     token = security.new_token()
-    db.execute(delete(UserSession).where(UserSession.expires_at < utcnow()))
+    db.execute(delete(UserSession).where(UserSession.expires_at < now))
     db.add(
         UserSession(
-            token_hash=security.hash_token(token),
+            token_jti=security.hash_token(token),
             user_id=None,
-            collaboration_id=collab.collaboration_id,
+            collaboration_id=collab.id,
             is_team_leader=False,
             active_member_email=email,
-            expires_at=utcnow() + timedelta(hours=config.SESSION_HOURS),
+            expires_at=now + timedelta(hours=config.SESSION_HOURS),
+            created_at=now,
         )
     )
     db.commit()
@@ -391,7 +403,7 @@ def shared_login_verify_otp(data: SharedVerifyOtpIn, db: Session = Depends(get_d
 
 @router.post("/logout")
 def logout(token: str = Depends(get_token), db: Session = Depends(get_db)):
-    db.execute(delete(UserSession).where(UserSession.token_hash == security.hash_token(token)))
+    db.execute(delete(UserSession).where(UserSession.token_jti == security.hash_token(token)))
     db.commit()
     return {"message": "Logged out."}
 
@@ -406,23 +418,25 @@ def forgot_password(data: ForgotPasswordIn, tasks: BackgroundTasks, db: Session 
     email = data.email.lower()
     reset_limiter.check(email)
     reset_limiter.add(email)
-    user = db.scalar(select(User).where(User.email == email))
+    user = db.scalar(select(User).where(func.lower(User.email) == email))
     payload = {"message": "If that email is registered, a reset link has been sent."}
     if user:
+        now = utcnow()
         token = security.new_token()
         db.execute(
             delete(PasswordResetToken).where(
                 or_(
-                    PasswordResetToken.user_id == user.user_id,
-                    PasswordResetToken.expires_at < utcnow(),
+                    PasswordResetToken.user_id == user.id,
+                    PasswordResetToken.expires_at < now,
                 )
             )
         )
         db.add(
             PasswordResetToken(
                 token_hash=security.hash_token(token),
-                user_id=user.user_id,
-                expires_at=utcnow() + timedelta(minutes=config.PASSWORD_RESET_MINUTES),
+                user_id=user.id,
+                expires_at=now + timedelta(minutes=config.PASSWORD_RESET_MINUTES),
+                created_at=now,
             )
         )
         db.commit()
@@ -448,7 +462,9 @@ def reset_password(data: ResetPasswordIn, db: Session = Depends(get_db)):
     )
     if used.rowcount != 1:
         raise HTTPException(400, "This reset link is invalid or has expired.")
-    db.get(User, reset.user_id).password_hash = security.hash_password(data.password)
+    target_user = db.get(User, reset.user_id)
+    target_user.password_hash = security.hash_password(data.password)
+    target_user.updated_at = utcnow()
     db.execute(delete(UserSession).where(UserSession.user_id == reset.user_id))
     db.commit()
     return {"message": "Password changed. Please log in."}

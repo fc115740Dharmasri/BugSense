@@ -1,5 +1,4 @@
-
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   UserCircle,
   Camera,
@@ -12,41 +11,55 @@ import {
   UserPlus,
   Trash2,
 } from "lucide-react";
+import {
+  apiRequest,
+  getCachedAccount,
+  refreshCurrentAccount,
+  saveCachedAccount,
+} from "../api/client";
 import "../styles/NewPages.css";
 
-const defaultProfile = {
-  name: "User",
+const emptyProfile = {
+  name: "",
   email: "",
-  role: "Developer",
+  role: "",
   about: "",
   picture: "",
 };
 
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+
 function isLeaderMember(member) {
   if (!member) return false;
   if (member.isLeader === true) return true;
-  if (member.id === 1) return true;
   return String(member.role || "").toLowerCase().includes("leader");
 }
 
-function readCollaborationAccount() {
-  try {
-    const raw = localStorage.getItem("bugsenseAccount");
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed?.accountType === "collaboration" ? parsed : null;
-  } catch {
-    return null;
-  }
+function mapUserToProfile(data) {
+  return {
+    name: data?.full_name || data?.name || "",
+    email: data?.email || "",
+    role: data?.role || "",
+    about: data?.about_me ?? data?.about ?? "",
+    picture: data?.profile_picture_url || data?.picture || "",
+  };
 }
 
 function Profile() {
-  const [profile, setProfile] = useState(defaultProfile);
-  const [editProfile, setEditProfile] = useState(defaultProfile);
+  const cached = getCachedAccount();
+  const [loading, setLoading] = useState(true);
+
+  const [profile, setProfile] = useState(emptyProfile);
+  const [editProfile, setEditProfile] = useState(emptyProfile);
+  const [pendingAvatarFile, setPendingAvatarFile] = useState(null);
+  const [currentPassword, setCurrentPassword] = useState("");
   const [isEditing, setIsEditing] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
   const [message, setMessage] = useState("");
 
-  const [collabAccount, setCollabAccount] = useState(readCollaborationAccount);
+  const [collabAccount, setCollabAccount] = useState(
+    cached?.accountType === "collaboration" ? cached : null
+  );
   const [isEditingTeam, setIsEditingTeam] = useState(false);
   const [editTeam, setEditTeam] = useState({
     teamName: "",
@@ -54,6 +67,8 @@ function Profile() {
     teamDescription: "",
     teamPicture: "",
   });
+  const [pendingTeamFile, setPendingTeamFile] = useState(null);
+  const [savingTeam, setSavingTeam] = useState(false);
   const [teamMessage, setTeamMessage] = useState("");
 
   const [newMemberName, setNewMemberName] = useState("");
@@ -65,26 +80,51 @@ function Profile() {
     email: "",
     role: "",
   });
+  const [memberBusy, setMemberBusy] = useState(false);
   const [memberMessage, setMemberMessage] = useState("");
 
-  const isTeamLeader = collabAccount?.isTeamLeader !== false;
+  const isTeamLeader = collabAccount?.isTeamLeader === true;
 
-  const persistCollabAccount = (updatedAccount) => {
+  const syncCollabState = useCallback((updatedAccount) => {
     setCollabAccount(updatedAccount);
-    localStorage.setItem("bugsenseAccount", JSON.stringify(updatedAccount));
-    window.dispatchEvent(new Event("bugsenseAccountUpdated"));
-  };
-
-  // Load saved profile
-  useEffect(() => {
-    const savedProfile = localStorage.getItem("bugsenseProfile");
-
-    if (savedProfile) {
-      const data = JSON.parse(savedProfile);
-      setProfile(data);
-      setEditProfile(data);
-    }
+    saveCachedAccount(updatedAccount);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function loadProfile() {
+      setLoading(true);
+      try {
+        const me = await refreshCurrentAccount();
+        if (!active || !me) return;
+
+        if (me.accountType === "collaboration") {
+          const teamData = await apiRequest("/api/collaboration/profile");
+          if (active) {
+            syncCollabState(teamData);
+          }
+        } else {
+          const userData = await apiRequest("/api/profile");
+          if (active) {
+            setCollabAccount(null);
+            const mapped = mapUserToProfile(userData);
+            setProfile(mapped);
+            setEditProfile(mapped);
+          }
+        }
+      } catch (err) {
+        if (active) {
+          setMessage(err.message || "Unable to load profile.");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    loadProfile();
+    return () => {
+      active = false;
+    };
+  }, [syncCollabState]);
 
   const handleEditTeam = () => {
     if (!collabAccount || !isTeamLeader) return;
@@ -94,6 +134,7 @@ function Profile() {
       teamDescription: collabAccount.teamDescription || "",
       teamPicture: collabAccount.teamPicture || "",
     });
+    setPendingTeamFile(null);
     setIsEditingTeam(true);
     setTeamMessage("");
   };
@@ -110,10 +151,15 @@ function Profile() {
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
-      setTeamMessage("Please select a valid image.");
+      setTeamMessage("Please select a valid image (PNG, JPEG, or WEBP).");
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setTeamMessage("Picture must be 2 MB or smaller.");
       return;
     }
 
+    setPendingTeamFile(file);
     const reader = new FileReader();
     reader.onloadend = () => {
       setEditTeam((prev) => ({
@@ -122,86 +168,102 @@ function Profile() {
       }));
     };
     reader.readAsDataURL(file);
+    setTeamMessage("");
   };
 
-  const handleSaveTeam = (e) => {
+  const handleSaveTeam = async (e) => {
     e.preventDefault();
     if (!collabAccount || !isTeamLeader) return;
 
-    const updatedAccount = {
-      ...collabAccount,
-      teamName: editTeam.teamName.trim(),
-      teamTitle: editTeam.teamTitle.trim(),
-      teamDescription: editTeam.teamDescription.trim(),
-      teamPicture: editTeam.teamPicture,
-    };
+    setSavingTeam(true);
+    setTeamMessage("");
+    try {
+      if (pendingTeamFile) {
+        const formData = new FormData();
+        formData.append("file", pendingTeamFile);
+        await apiRequest("/api/collaboration/avatar", {
+          method: "POST",
+          body: formData,
+        });
+      }
 
-    persistCollabAccount(updatedAccount);
-    setIsEditingTeam(false);
-    setTeamMessage("Team details updated successfully!");
+      const updated = await apiRequest("/api/collaboration/profile", {
+        method: "PUT",
+        body: {
+          team_name: editTeam.teamName.trim(),
+          team_title: editTeam.teamTitle.trim(),
+          team_description: editTeam.teamDescription.trim(),
+        },
+      });
+      syncCollabState(updated);
+      setPendingTeamFile(null);
+      setIsEditingTeam(false);
+      setTeamMessage("Team details updated successfully!");
+    } catch (err) {
+      setTeamMessage(err.message || "Failed to update team details.");
+    } finally {
+      setSavingTeam(false);
+    }
   };
 
   const handleCancelTeam = () => {
+    setPendingTeamFile(null);
     setIsEditingTeam(false);
     setTeamMessage("");
   };
 
-  const handleAddMember = (e) => {
+  const handleAddMember = async (e) => {
     e.preventDefault();
     if (!collabAccount || !isTeamLeader) return;
     const trimmedName = newMemberName.trim();
     const trimmedEmail = newMemberEmail.trim();
     if (!trimmedName) return;
 
-    const currentMembers = Array.isArray(collabAccount.members)
-      ? collabAccount.members
-      : [];
-    const nextId =
-      currentMembers.reduce(
-        (max, member) => Math.max(max, Number(member.id) || 0),
-        0
-      ) + 1;
-
-    const updatedAccount = {
-      ...collabAccount,
-      members: [
-        ...currentMembers,
-        {
-          id: nextId,
+    setMemberBusy(true);
+    setMemberMessage("");
+    try {
+      const updated = await apiRequest("/api/collaboration/members", {
+        method: "POST",
+        body: {
           name: trimmedName,
-          email: trimmedEmail,
+          email: trimmedEmail || null,
           role: newMemberRole.trim() || "Member",
-          emailVerified: false,
         },
-      ],
-    };
-
-    persistCollabAccount(updatedAccount);
-
-    setNewMemberName("");
-    setNewMemberEmail("");
-    setNewMemberRole("");
-    setMemberMessage(`${trimmedName} added to the team!`);
+      });
+      syncCollabState(updated);
+      setNewMemberName("");
+      setNewMemberEmail("");
+      setNewMemberRole("");
+      setMemberMessage(`${trimmedName} added to the team!`);
+    } catch (err) {
+      setMemberMessage(err.message || "Failed to add team member.");
+    } finally {
+      setMemberBusy(false);
+    }
   };
 
-  const handleRemoveMember = (memberToRemove) => {
+  const handleRemoveMember = async (memberToRemove) => {
     if (!collabAccount || !isTeamLeader || isLeaderMember(memberToRemove)) {
       return;
     }
 
-    const currentMembers = Array.isArray(collabAccount.members)
-      ? collabAccount.members
-      : [];
-    const updatedAccount = {
-      ...collabAccount,
-      members: currentMembers.filter((m) => m.id !== memberToRemove.id),
-    };
-
-    persistCollabAccount(updatedAccount);
-    if (editingMemberId === memberToRemove.id) {
-      setEditingMemberId(null);
+    setMemberBusy(true);
+    setMemberMessage("");
+    try {
+      const updated = await apiRequest(
+        `/api/collaboration/members/${memberToRemove.id}`,
+        { method: "DELETE" }
+      );
+      syncCollabState(updated);
+      if (editingMemberId === memberToRemove.id) {
+        setEditingMemberId(null);
+      }
+      setMemberMessage(`${memberToRemove.name} removed from the team.`);
+    } catch (err) {
+      setMemberMessage(err.message || "Failed to remove team member.");
+    } finally {
+      setMemberBusy(false);
     }
-    setMemberMessage(`${memberToRemove.name} removed from the team.`);
   };
 
   const handleStartEditMember = (member) => {
@@ -215,7 +277,7 @@ function Profile() {
     setMemberMessage("");
   };
 
-  const handleSaveMember = (member) => {
+  const handleSaveMember = async (member) => {
     if (!collabAccount || !isTeamLeader) return;
     const trimmedName = editMemberForm.name.trim();
     if (!trimmedName) {
@@ -223,49 +285,52 @@ function Profile() {
       return;
     }
 
-    const currentMembers = Array.isArray(collabAccount.members)
-      ? collabAccount.members
-      : [];
-    const updatedAccount = {
-      ...collabAccount,
-      members: currentMembers.map((m) =>
-        m.id === member.id
-          ? {
-              ...m,
-              name: trimmedName,
-              email: editMemberForm.email.trim(),
-              role: editMemberForm.role.trim() || "Member",
-              isLeader: isLeaderMember(m),
-            }
-          : m
-      ),
-    };
-
-    persistCollabAccount(updatedAccount);
-    setEditingMemberId(null);
-    setMemberMessage(`${trimmedName} updated successfully!`);
+    setMemberBusy(true);
+    setMemberMessage("");
+    try {
+      const updated = await apiRequest(
+        `/api/collaboration/members/${member.id}`,
+        {
+          method: "PUT",
+          body: {
+            name: trimmedName,
+            email: editMemberForm.email.trim() || null,
+            role: editMemberForm.role.trim() || "Member",
+          },
+        }
+      );
+      syncCollabState(updated);
+      setEditingMemberId(null);
+      setMemberMessage(`${trimmedName} updated successfully!`);
+    } catch (err) {
+      setMemberMessage(err.message || "Failed to update team member.");
+    } finally {
+      setMemberBusy(false);
+    }
   };
 
   const handleCancelEditMember = () => {
     setEditingMemberId(null);
   };
 
-  const handleToggleMemberEmailVerified = (member) => {
+  const handleToggleMemberEmailVerified = async (member) => {
     if (!collabAccount || !isTeamLeader || !member.email?.trim()) return;
-    const currentMembers = Array.isArray(collabAccount.members)
-      ? collabAccount.members
-      : [];
-    const updatedAccount = {
-      ...collabAccount,
-      members: currentMembers.map((m) =>
-        m.id === member.id ? { ...m, emailVerified: true } : m
-      ),
-    };
-    persistCollabAccount(updatedAccount);
-    setMemberMessage(`${member.email} marked as verified!`);
+    setMemberBusy(true);
+    setMemberMessage("");
+    try {
+      const updated = await apiRequest(
+        `/api/collaboration/members/${member.id}/verify-email`,
+        { method: "POST" }
+      );
+      syncCollabState(updated);
+      setMemberMessage(`${member.email} marked as verified!`);
+    } catch (err) {
+      setMemberMessage(err.message || "Failed to verify member email.");
+    } finally {
+      setMemberBusy(false);
+    }
   };
 
-  // Handle input changes
   const handleChange = (e) => {
     setEditProfile({
       ...editProfile,
@@ -273,56 +338,113 @@ function Profile() {
     });
   };
 
-  // Handle profile picture upload
   const handleImageUpload = (e) => {
-    const file = e.target.files[0];
-
+    const file = e.target.files?.[0];
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
-      setMessage("Please select a valid image.");
+      setMessage("Please select a valid image (PNG, JPEG, or WEBP).");
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setMessage("Picture must be 2 MB or smaller.");
       return;
     }
 
+    setPendingAvatarFile(file);
     const reader = new FileReader();
-
     reader.onloadend = () => {
       setEditProfile((prev) => ({
         ...prev,
         picture: reader.result,
       }));
     };
-
     reader.readAsDataURL(file);
+    setMessage("");
   };
 
-  // Enable editing
   const handleEdit = () => {
     setEditProfile({ ...profile });
+    setPendingAvatarFile(null);
+    setCurrentPassword("");
     setIsEditing(true);
     setMessage("");
   };
 
-  // Save profile
-  const handleSave = (e) => {
+  const emailChanged =
+    isEditing &&
+    editProfile.email.trim().toLowerCase() !==
+      profile.email.trim().toLowerCase();
+
+  const handleSave = async (e) => {
     e.preventDefault();
+    setSavingProfile(true);
+    setMessage("");
+    try {
+      let uploadedUrl = profile.picture;
+      if (pendingAvatarFile) {
+        const formData = new FormData();
+        formData.append("file", pendingAvatarFile);
+        const picRes = await apiRequest("/api/profile/picture", {
+          method: "POST",
+          body: formData,
+        });
+        uploadedUrl = picRes?.profile_picture_url || uploadedUrl;
+      }
 
-    setProfile(editProfile);
-    localStorage.setItem(
-      "bugsenseProfile",
-      JSON.stringify(editProfile)
-    );
+      const payload = {
+        full_name: editProfile.name.trim(),
+        email: editProfile.email.trim(),
+        role: editProfile.role.trim() || "Developer",
+        about_me: editProfile.about,
+      };
+      if (emailChanged) {
+        payload.current_password = currentPassword;
+      }
 
-    setIsEditing(false);
-    setMessage("Profile updated successfully!");
+      const updatedUser = await apiRequest("/api/profile", {
+        method: "PUT",
+        body: payload,
+      });
+
+      const mapped = mapUserToProfile({
+        ...updatedUser,
+        profile_picture_url: updatedUser?.profile_picture_url || uploadedUrl,
+      });
+      setProfile(mapped);
+      setEditProfile(mapped);
+      setPendingAvatarFile(null);
+      setCurrentPassword("");
+      setIsEditing(false);
+      await refreshCurrentAccount();
+      setMessage("Profile updated successfully!");
+    } catch (err) {
+      setMessage(err.message || "Failed to update profile.");
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
-  // Cancel editing
   const handleCancel = () => {
     setEditProfile({ ...profile });
+    setPendingAvatarFile(null);
+    setCurrentPassword("");
     setIsEditing(false);
     setMessage("");
   };
+
+  if (loading && !collabAccount && !profile.email) {
+    return (
+      <div className="profile-page">
+        <div className="page-heading">
+          <div>
+            <h1>Profile</h1>
+            <p>Loading your account information...</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="profile-page">
@@ -383,7 +505,7 @@ function Profile() {
                   Change Photo
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/webp"
                     onChange={handleTeamImageUpload}
                   />
                 </label>
@@ -479,14 +601,19 @@ function Profile() {
                     type="button"
                     className="cancel-button"
                     onClick={handleCancelTeam}
+                    disabled={savingTeam}
                   >
                     <X size={16} />
                     Cancel
                   </button>
 
-                  <button type="submit" className="primary-button">
+                  <button
+                    type="submit"
+                    className="primary-button"
+                    disabled={savingTeam}
+                  >
                     <Save size={16} />
-                    Save Changes
+                    {savingTeam ? "Saving..." : "Save Changes"}
                   </button>
                 </div>
               )}
@@ -528,7 +655,11 @@ function Profile() {
                   value={newMemberRole}
                   onChange={(e) => setNewMemberRole(e.target.value)}
                 />
-                <button type="submit" className="primary-button">
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={memberBusy}
+                >
                   <UserPlus size={16} />
                   Add Member
                 </button>
@@ -607,6 +738,7 @@ function Profile() {
                       <button
                         type="button"
                         className="primary-button"
+                        disabled={memberBusy}
                         onClick={() => handleSaveMember(member)}
                       >
                         <Save size={15} />
@@ -615,6 +747,7 @@ function Profile() {
                       <button
                         type="button"
                         className="cancel-button"
+                        disabled={memberBusy}
                         onClick={handleCancelEditMember}
                       >
                         <X size={15} />
@@ -647,6 +780,7 @@ function Profile() {
                               type="button"
                               className="primary-button"
                               style={{ padding: "7px 11px", fontSize: 12 }}
+                              disabled={memberBusy}
                               onClick={() =>
                                 handleToggleMemberEmailVerified(member)
                               }
@@ -663,6 +797,7 @@ function Profile() {
                               gap: 5,
                               padding: "7px 11px",
                             }}
+                            disabled={memberBusy}
                             onClick={() => handleStartEditMember(member)}
                             title="Edit member"
                           >
@@ -682,6 +817,7 @@ function Profile() {
                                 fontSize: 12,
                                 fontWeight: 600,
                               }}
+                              disabled={memberBusy}
                               onClick={() => handleRemoveMember(member)}
                               title="Remove member"
                             >
@@ -708,9 +844,9 @@ function Profile() {
         <div className="profile-cover">
 
           <div className="profile-photo">
-            {editProfile.picture ? (
+            {(isEditing ? editProfile.picture : profile.picture) ? (
               <img
-                src={editProfile.picture}
+                src={isEditing ? editProfile.picture : profile.picture}
                 alt="Profile"
               />
             ) : (
@@ -724,7 +860,7 @@ function Profile() {
               Change Photo
               <input
                 type="file"
-                accept="image/*"
+                accept="image/png,image/jpeg,image/webp"
                 onChange={handleImageUpload}
               />
             </label>
@@ -778,6 +914,19 @@ function Profile() {
               />
             </div>
 
+            {emailChanged && (
+              <div className="form-group">
+                <label>Current Password * (required to change email)</label>
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Enter your current password"
+                  required
+                />
+              </div>
+            )}
+
             {/* Role */}
             <div className="form-group">
               <label>Role</label>
@@ -806,7 +955,7 @@ function Profile() {
 
           </div>
 
-          {/* Success Message */}
+          {/* Success / Error Message */}
           {message && (
             <div className="auth-message">
               {message}
@@ -821,6 +970,7 @@ function Profile() {
                 type="button"
                 className="cancel-button"
                 onClick={handleCancel}
+                disabled={savingProfile}
               >
                 <X size={16} />
                 Cancel
@@ -829,9 +979,10 @@ function Profile() {
               <button
                 type="submit"
                 className="primary-button"
+                disabled={savingProfile}
               >
                 <Save size={16} />
-                Save Changes
+                {savingProfile ? "Saving..." : "Save Changes"}
               </button>
 
             </div>
