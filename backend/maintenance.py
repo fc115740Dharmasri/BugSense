@@ -1,13 +1,19 @@
-﻿from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from sqlalchemy import delete
 
 from backend.database import SessionLocal
-from backend.models.identity import OtpVerification, UserSession
+from backend.models import utcnow
+from backend.models.identity import (
+    OtpVerification,
+    PasswordResetToken,
+    SharedLoginChallenge,
+    UserSession,
+)
 
 
 def cleanup_expired_records():
-    now = datetime.now(timezone.utc)
+    now = utcnow()
     otp_cutoff = now - timedelta(hours=24)
 
     with SessionLocal() as session:
@@ -24,11 +30,25 @@ def cleanup_expired_records():
                 )
             ).rowcount
 
+            deleted_reset_tokens = session.execute(
+                delete(PasswordResetToken).where(
+                    PasswordResetToken.expires_at < now
+                )
+            ).rowcount
+
+            deleted_challenges = session.execute(
+                delete(SharedLoginChallenge).where(
+                    SharedLoginChallenge.expires_at < now
+                )
+            ).rowcount
+
             session.commit()
 
             return {
                 "deleted_otps": deleted_otps,
                 "deleted_sessions": deleted_sessions,
+                "deleted_reset_tokens": deleted_reset_tokens,
+                "deleted_challenges": deleted_challenges,
             }
 
         except Exception:
@@ -41,3 +61,5 @@ if __name__ == "__main__":
     print("BugSense cleanup completed")
     print(f"Expired OTP records deleted: {result['deleted_otps']}")
     print(f"Expired sessions deleted: {result['deleted_sessions']}")
+    print(f"Expired password reset tokens deleted: {result['deleted_reset_tokens']}")
+    print(f"Expired shared login challenges deleted: {result['deleted_challenges']}")

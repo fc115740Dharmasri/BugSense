@@ -1,4 +1,4 @@
-
+"""Collaboration account and team member ORM models."""
 from sqlalchemy import (
     Column,
     String,
@@ -11,6 +11,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.orm import relationship
 
 from backend.database import Base
 from backend.models.identity import ID_TYPE
@@ -50,6 +51,18 @@ class CollaborationAccount(Base):
         onupdate=func.now(),
     )
 
+    leader = relationship(
+        "User",
+        back_populates="collaboration",
+        foreign_keys=[leader_user_id],
+    )
+    members = relationship(
+        "CollaborationMember",
+        back_populates="collaboration",
+        cascade="all, delete-orphan",
+        order_by="CollaborationMember.id",
+    )
+
     __table_args__ = (
         Index(
             "uq_collab_shared_username_lower",
@@ -82,7 +95,7 @@ class CollaborationMember(Base):
     email = Column(String(255), nullable=True)
 
     role = Column(
-        String(50),
+        String(80),
         nullable=False,
         default="Member",
         server_default="Member",
@@ -115,6 +128,12 @@ class CollaborationMember(Base):
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+    collaboration = relationship(
+        "CollaborationAccount",
+        back_populates="members",
+        foreign_keys=[collaboration_id],
     )
 
     __table_args__ = (

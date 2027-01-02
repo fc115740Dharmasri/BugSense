@@ -1,12 +1,29 @@
+from contextlib import closing
 import os
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from cryptography.fernet import Fernet
+from sqlalchemy.engine import make_url
+
+from backend import config
 
 ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = ROOT / "data" / "bugsense.db"
+
+
+def _resolve_sqlite_db_path() -> Path:
+    try:
+        url = make_url(config.DATABASE_URL)
+        if url.drivername.startswith("sqlite") and url.database and url.database != ":memory:":
+            candidate = Path(url.database)
+            return candidate if candidate.is_absolute() else (ROOT / candidate).resolve()
+    except Exception:
+        pass
+    return ROOT / "data" / "bugsense.db"
+
+
+DB_PATH = _resolve_sqlite_db_path()
 BACKUP_DIR = ROOT / "backups"
 
 APP_DATA = Path(os.environ.get(
@@ -43,8 +60,8 @@ def create_backup():
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_path = BACKUP_DIR / f"bugsense_{timestamp}.enc"
 
-    with sqlite3.connect(DB_PATH) as source:
-        with sqlite3.connect(":memory:") as destination:
+    with closing(sqlite3.connect(DB_PATH)) as source:
+        with closing(sqlite3.connect(":memory:")) as destination:
             source.backup(destination)
             backup_data = destination.serialize()
 

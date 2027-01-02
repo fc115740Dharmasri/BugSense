@@ -1,59 +1,20 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Search, Plus, Eye } from "lucide-react";
 import { useProjects } from "../context/ProjectsContext";
+import { apiRequest } from "../api/client";
 import "../styles/Style.css";
 
-const CATEGORIES = [
-  "Firefox",
-  "VS Code",
-  "Apache",
-  "Eclipse",
-  "KDE",
-  "Chromium",
-  "Firefox for Android",
-];
-
-const demoReports = [
-  {
-    id: "BUG-001",
-    title: "Login button not responding",
-    project: "Web Application",
-    category: "Firefox",
-    status: "Duplicate",
-    date: "2026-12-08",
-  },
-  {
-    id: "BUG-002",
-    title: "Page loading takes too long",
-    project: "Mobile Application",
-    category: "Firefox for Android",
-    status: "Pending",
-    date: "2026-12-07",
-  },
-  {
-    id: "BUG-003",
-    title: "Invalid password error",
-    project: "Admin Dashboard",
-    category: "VS Code",
-    status: "New",
-    date: "2026-12-06",
-  },
-  {
-    id: "BUG-004",
-    title: "Profile image not updating",
-    project: "Web Application",
-    category: "Chromium",
-    status: "Duplicate",
-    date: "2026-12-05",
-  },
-];
+function formatReportDate(isoString) {
+  if (!isoString) return "—";
+  return String(isoString).slice(0, 10);
+}
 
 function Reports() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { projects } = useProjects();
+  const { projects, categoryNames } = useProjects();
 
   const initialProjectFilter =
     location.state?.selectedProject || searchParams.get("project") || "All";
@@ -61,12 +22,72 @@ function Reports() {
     location.state?.selectedCategory || searchParams.get("category") || "All";
 
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [projectFilter, setProjectFilter] = useState(initialProjectFilter);
   const [categoryFilter, setCategoryFilter] = useState(initialCategoryFilter);
   const [filter, setFilter] = useState("All");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [page, setPage] = useState(1);
+
+  const [items, setItems] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const pageSize = 20;
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadReports() {
+      setLoading(true);
+      setError("");
+      try {
+        const tzOffset = -new Date().getTimezoneOffset();
+        const res = await apiRequest("/api/bugs", {
+          params: {
+            search: debouncedSearch || undefined,
+            project_name: projectFilter !== "All" ? projectFilter : undefined,
+            category: categoryFilter !== "All" ? categoryFilter : undefined,
+            status: filter !== "All" ? filter : undefined,
+            from_date: fromDate || undefined,
+            to_date: toDate || undefined,
+            tz_offset_minutes: tzOffset,
+            page,
+            page_size: pageSize,
+          },
+        });
+        if (active) {
+          setItems(Array.isArray(res?.items) ? res.items : []);
+          setTotal(Number(res?.total) || 0);
+        }
+      } catch (err) {
+        if (active) {
+          setError(err.message || "Unable to load bug reports.");
+          setItems([]);
+          setTotal(0);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    loadReports();
+    return () => {
+      active = false;
+    };
+  }, [debouncedSearch, projectFilter, categoryFilter, filter, fromDate, toDate, page]);
 
   const handleProjectFilterChange = (value) => {
     setProjectFilter(value);
+    setPage(1);
     const nextParams = new URLSearchParams(searchParams);
     if (value === "All") {
       nextParams.delete("project");
@@ -78,6 +99,7 @@ function Reports() {
 
   const handleCategoryFilterChange = (value) => {
     setCategoryFilter(value);
+    setPage(1);
     const nextParams = new URLSearchParams(searchParams);
     if (value === "All") {
       nextParams.delete("category");
@@ -87,26 +109,7 @@ function Reports() {
     setSearchParams(nextParams, { replace: true });
   };
 
-  const query = search.trim().toLowerCase();
-  const filteredReports = demoReports.filter((report) => {
-    const matchesSearch =
-      !query ||
-      report.title.toLowerCase().includes(query) ||
-      report.id.toLowerCase().includes(query) ||
-      report.project.toLowerCase().includes(query);
-
-    const matchesProject =
-      projectFilter === "All" ||
-      report.project.trim().toLowerCase() ===
-        projectFilter.trim().toLowerCase();
-
-    const matchesCategory =
-      categoryFilter === "All" || report.category === categoryFilter;
-
-    const matchesFilter = filter === "All" || report.status === filter;
-
-    return matchesSearch && matchesProject && matchesCategory && matchesFilter;
-  });
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
     <div>
@@ -142,7 +145,7 @@ function Reports() {
         >
           <option value="All">All Projects</option>
           {projects.map((project) => (
-            <option key={project.id} value={project.name}>
+            <option key={project.project_id || project.id} value={project.name}>
               {project.name}
             </option>
           ))}
@@ -154,7 +157,7 @@ function Reports() {
           onChange={(e) => handleCategoryFilterChange(e.target.value)}
         >
           <option value="All">All Categories</option>
-          {CATEGORIES.map((category) => (
+          {categoryNames.map((category) => (
             <option key={category} value={category}>
               {category}
             </option>
@@ -164,14 +167,47 @@ function Reports() {
         <select
           className="filter-select"
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          onChange={(e) => {
+            setFilter(e.target.value);
+            setPage(1);
+          }}
         >
           <option value="All">All Status</option>
           <option value="New">New</option>
           <option value="Pending">Pending</option>
           <option value="Duplicate">Duplicate</option>
         </select>
+
+        <input
+          type="date"
+          className="filter-select"
+          aria-label="From date"
+          title="From date"
+          value={fromDate}
+          onChange={(e) => {
+            setFromDate(e.target.value);
+            setPage(1);
+          }}
+        />
+
+        <input
+          type="date"
+          className="filter-select"
+          aria-label="To date"
+          title="To date"
+          value={toDate}
+          onChange={(e) => {
+            setToDate(e.target.value);
+            setPage(1);
+          }}
+        />
       </div>
+
+      {error && (
+        <div className="error-message" style={{ marginBottom: 16 }}>
+          {error}
+        </div>
+      )}
 
       <div className="reports-table-card">
         <div className="table-wrapper">
@@ -189,28 +225,30 @@ function Reports() {
             </thead>
 
             <tbody>
-              {filteredReports.map((report) => (
-                <tr key={report.id}>
-                  <td>{report.id}</td>
-                  <td className="report-title-cell">{report.title}</td>
-                  <td>{report.project}</td>
+              {items.map((report) => (
+                <tr key={report.bug_id}>
+                  <td>{report.report_id}</td>
+                  <td className="report-title-cell">{report.summary}</td>
+                  <td>{report.project_name}</td>
                   <td>{report.category}</td>
-                  <td>{report.date}</td>
+                  <td>{formatReportDate(report.submitted_at)}</td>
                   <td>
-                    <span className={`status ${
-                      report.status === "Duplicate"
-                        ? "duplicate-status"
-                        : report.status === "Pending"
-                        ? "pending-status"
-                        : "new-status"
-                    }`}>
+                    <span
+                      className={`status ${
+                        report.status === "Duplicate"
+                          ? "duplicate-status"
+                          : report.status === "Pending"
+                          ? "pending-status"
+                          : "new-status"
+                      }`}
+                    >
                       {report.status}
                     </span>
                   </td>
                   <td>
                     <button
                       className="view-button"
-                      onClick={() => navigate("/results")}
+                      onClick={() => navigate(`/results?bugId=${report.bug_id}`)}
                     >
                       <Eye size={14} /> View
                     </button>
@@ -220,16 +258,56 @@ function Reports() {
             </tbody>
           </table>
 
-          {filteredReports.length === 0 && (
-            <div className="empty-state">
-              {projectFilter !== "All"
-                ? `No bug reports found for project "${projectFilter}".`
-                : categoryFilter !== "All"
-                ? `No bug reports found for category "${categoryFilter}".`
-                : "No matching reports found."}
-            </div>
+          {loading ? (
+            <div className="empty-state">Loading bug reports...</div>
+          ) : (
+            items.length === 0 && (
+              <div className="empty-state">
+                {projectFilter !== "All"
+                  ? `No bug reports found for project "${projectFilter}".`
+                  : categoryFilter !== "All"
+                  ? `No bug reports found for category "${categoryFilter}".`
+                  : "No matching reports found."}
+              </div>
+            )
           )}
         </div>
+
+        {totalPages > 1 && (
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              padding: "14px 20px",
+              borderTop: "1px solid #edf0f5",
+              fontSize: 12,
+              color: "#64748b",
+            }}
+          >
+            <span>
+              Page {page} of {totalPages} ({total} total reports)
+            </span>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                type="button"
+                className="cancel-button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="cancel-button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

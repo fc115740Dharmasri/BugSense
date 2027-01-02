@@ -1,9 +1,10 @@
 """Projects, members and email invitations (supports Single User and Collaboration workspaces)."""
 import logging
+import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,7 +16,8 @@ from backend.deps import (AuthContext, current_user, get_auth_context,
 from backend.models import (Notification, Project, ProjectInvitation,
                             ProjectMember, User, utcnow)
 from backend.schemas import InviteIn, ProjectIn, ProjectUpdateIn, TokenIn
-from backend.serializers import iso, project_json
+from backend.serializers import iso, project_code, project_json
+from src.nlp.vectorizer import normalize_project_name
 
 router = APIRouter(prefix="/api", tags=["projects"])
 log = logging.getLogger("bugsense.projects")
@@ -29,11 +31,15 @@ def list_projects(
 ):
     stmt = (
         select(Project)
-        .where(Project.project_id.in_(visible_project_ids_stmt(ctx)))
-        .order_by(Project.project_id)
+        .where(Project.id.in_(visible_project_ids_stmt(ctx)))
+        .order_by(Project.id)
     )
     if category:
-        stmt = stmt.where(Project.category == category)
+        try:
+            cat_key = normalize_project_name(category)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        stmt = stmt.where(Project.category_key == cat_key)
     projects = db.scalars(stmt).all()
     return [project_json(db, p, ctx) for p in projects]
 
@@ -44,22 +50,35 @@ def create_project(
     ctx: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ):
-    collab_id = ctx.collaboration.collaboration_id if ctx.collaboration is not None else None
+    collab_id = ctx.collaboration.id if ctx.collaboration is not None else None
+    cat_key = normalize_project_name(data.category)
+    now = utcnow()
     project = Project(
-        **data.model_dump(),
-        owner_id=ctx.actor_user_id,
+        project_code=f"TMP-{secrets.token_hex(6)}",
+        name=data.project_name,
+        category_key=cat_key,
+        description=data.description,
+        owner_user_id=ctx.actor_user_id,
         collaboration_id=collab_id,
+        created_at=now,
+        updated_at=now,
     )
     db.add(project)
-    db.flush()
-    db.add(
-        ProjectMember(
-            project_id=project.project_id,
-            user_id=ctx.actor_user_id,
-            project_role="Owner",
+    try:
+        db.flush()
+        project.project_code = project_code(project.id)
+        db.add(
+            ProjectMember(
+                project_id=project.id,
+                user_id=ctx.actor_user_id,
+                role="Owner",
+                joined_at=now,
+            )
         )
-    )
-    db.commit()
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A project with this name already exists.")
     db.refresh(project)
     return project_json(db, project, ctx)
 
@@ -85,10 +104,15 @@ def update_project(
     project = require_owner(db, project_id, ctx)
     changes = data.model_dump(exclude_unset=True)
     if changes.get("project_name"):
-        project.project_name = changes["project_name"]
+        project.name = changes["project_name"]
     if "description" in changes:
         project.description = changes["description"]
-    db.commit()
+    project.updated_at = utcnow()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A project with this name already exists.")
     return project_json(db, project, ctx)
 
 
@@ -108,7 +132,7 @@ def _members(db: Session, project_id: int) -> list:
     members = db.scalars(
         select(ProjectMember)
         .where(ProjectMember.project_id == project_id)
-        .order_by(ProjectMember.membership_id)
+        .order_by(ProjectMember.id)
     ).all()
     return [
         {
@@ -116,7 +140,7 @@ def _members(db: Session, project_id: int) -> list:
             "full_name": m.user.full_name,
             "username": m.user.username,
             "email": m.user.email,
-            "project_role": m.project_role,
+            "project_role": m.role,
             "joined_at": iso(m.joined_at),
         }
         for m in members
@@ -141,7 +165,7 @@ def remove_member(
     db: Session = Depends(get_db),
 ):
     project = require_owner(db, project_id, ctx)
-    if user_id == project.owner_id:
+    if user_id == project.owner_user_id:
         raise HTTPException(403, "The project owner cannot be removed.")
     membership = db.scalar(
         select(ProjectMember).where(
@@ -170,20 +194,21 @@ def invite(
     email = data.email.lower()
     if db.scalar(
         select(ProjectMember)
-        .join(User, User.user_id == ProjectMember.user_id)
-        .where(ProjectMember.project_id == project_id, User.email == email)
+        .join(User, User.id == ProjectMember.user_id)
+        .where(ProjectMember.project_id == project_id, func.lower(User.email) == email)
     ):
         raise HTTPException(409, "This person is already a project member.")
 
+    now = utcnow()
     pending = db.scalar(
         select(ProjectInvitation).where(
             ProjectInvitation.project_id == project_id,
-            ProjectInvitation.invited_email == email,
+            func.lower(ProjectInvitation.email) == email,
             ProjectInvitation.status == "pending",
         )
     )
     if pending:
-        if pending.expires_at > utcnow():
+        if pending.expires_at > now:
             raise HTTPException(
                 409,
                 "An invitation is already pending for this email. Cancel it first to send a new one.",
@@ -194,10 +219,12 @@ def invite(
     token = security.new_token()
     invitation = ProjectInvitation(
         project_id=project_id,
-        invited_email=email,
-        invited_by=inviter.user_id,
-        invitation_token=security.hash_token(token),
-        expires_at=utcnow() + timedelta(hours=config.INVITATION_HOURS),
+        email=email,
+        invited_by_user_id=inviter.id,
+        token_hash=security.hash_token(token),
+        status="pending",
+        expires_at=now + timedelta(hours=config.INVITATION_HOURS),
+        created_at=now,
     )
     db.add(invitation)
     try:
@@ -206,15 +233,16 @@ def invite(
         db.rollback()
         raise HTTPException(409, "An invitation is already pending for this email.")
 
-    invited_user = db.scalar(select(User).where(User.email == email))
+    invited_user = db.scalar(select(User).where(func.lower(User.email) == email))
     if invited_user is not None:
         db.add(
             Notification(
-                user_id=invited_user.user_id,
+                user_id=invited_user.id,
                 type="project_invite",
-                title=f"Invitation to {project.project_name}",
-                body=f"{inviter.full_name} invited you to join {project.project_name} ({project.category}).",
-                link_path=f"/projects/{project.project_id}/members",
+                title=f"Invitation to {project.name}",
+                body=f"{inviter.full_name} invited you to join {project.name} ({project.category_display}).",
+                link_path=f"/projects/{project.id}/members",
+                created_at=now,
             )
         )
         db.commit()
@@ -222,8 +250,8 @@ def invite(
     try:
         emailer.send_email(
             email,
-            f"{inviter.full_name} invited you to {project.project_name} on BugSense",
-            f"You were invited to the {project.category} project '{project.project_name}'.\n\n"
+            f"{inviter.full_name} invited you to {project.name} on BugSense",
+            f"You were invited to the {project.category_display} project '{project.name}'.\n\n"
             f"Accept within {config.INVITATION_HOURS} hours (the link works once):\n"
             f"{config.FRONTEND_URL}/invite?token={token}\n\n"
             f"Log in or register with this email address: {email}",
@@ -235,7 +263,7 @@ def invite(
         raise HTTPException(502, "The invitation email could not be sent. Please try again.")
     payload = {
         "message": "Invitation sent.",
-        "invitation_id": invitation.invitation_id,
+        "invitation_id": invitation.id,
         "expires_at": iso(invitation.expires_at),
     }
     if config.DEV_EXPOSE_OTP:
@@ -250,16 +278,17 @@ def list_invitations(
     db: Session = Depends(get_db),
 ):
     require_owner(db, project_id, ctx)
+    now = utcnow()
     rows = db.scalars(
         select(ProjectInvitation)
         .where(ProjectInvitation.project_id == project_id)
-        .order_by(ProjectInvitation.invitation_id.desc())
+        .order_by(ProjectInvitation.id.desc())
     ).all()
     return [
         {
-            "invitation_id": i.invitation_id,
-            "email": i.invited_email,
-            "status": "expired" if i.status == "pending" and i.expires_at < utcnow() else i.status,
+            "invitation_id": i.id,
+            "email": i.email,
+            "status": "expired" if i.status == "pending" and i.expires_at < now else i.status,
             "expires_at": iso(i.expires_at),
         }
         for i in rows
@@ -285,7 +314,7 @@ def cancel_invitation(
 def _usable_invitation(db: Session, token: str) -> ProjectInvitation:
     invitation = db.scalar(
         select(ProjectInvitation).where(
-            ProjectInvitation.invitation_token == security.hash_token(token)
+            ProjectInvitation.token_hash == security.hash_token(token)
         )
     )
     if invitation is None:
@@ -302,12 +331,12 @@ def preview_invitation(token: str, db: Session = Depends(get_db)):
     """Public: lets the frontend decide between the Login and Register pages."""
     invitation = _usable_invitation(db, token)
     return {
-        "email": invitation.invited_email,
-        "project_name": invitation.project.project_name,
-        "category": invitation.project.category,
+        "email": invitation.email,
+        "project_name": invitation.project.name,
+        "category": invitation.project.category_display,
         "invited_by": invitation.inviter.full_name,
         "account_exists": db.scalar(
-            select(User.user_id).where(User.email == invitation.invited_email)
+            select(User.id).where(func.lower(User.email) == invitation.email.lower())
         )
         is not None,
         "expires_at": iso(invitation.expires_at),
@@ -321,23 +350,25 @@ def accept_invitation(
     db: Session = Depends(get_db),
 ):
     invitation = _usable_invitation(db, data.token)
-    if invitation.invited_email != user.email:
+    if invitation.email.lower() != user.email.lower():
         raise HTTPException(403, "This invitation was sent to a different email address.")
+    now = utcnow()
     claimed = db.execute(
         update(ProjectInvitation)
         .where(
-            ProjectInvitation.invitation_id == invitation.invitation_id,
+            ProjectInvitation.id == invitation.id,
             ProjectInvitation.status == "pending",
         )
-        .values(status="accepted")
+        .values(status="accepted", accepted_at=now)
     )
     if claimed.rowcount != 1:
         raise HTTPException(410, "This invitation has already been used.")
     db.add(
         ProjectMember(
             project_id=invitation.project_id,
-            user_id=user.user_id,
-            project_role="Member",
+            user_id=user.id,
+            role="Member",
+            joined_at=now,
         )
     )
     try:

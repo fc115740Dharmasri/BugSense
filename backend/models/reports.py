@@ -1,4 +1,4 @@
-
+"""Bug report, duplicate detection run, duplicate match, and notification ORM models."""
 from sqlalchemy import (
     Column,
     String,
@@ -14,6 +14,7 @@ from sqlalchemy import (
     Index,
     func,
 )
+from sqlalchemy.orm import relationship
 
 from backend.database import Base
 from backend.models.identity import ID_TYPE
@@ -45,6 +46,7 @@ class BugReport(Base):
     )
 
     submitted_by_member_email = Column(String(255), nullable=True)
+    submitted_by_name = Column(String(150), nullable=True)
 
     summary = Column(String(500), nullable=False)
 
@@ -84,6 +86,9 @@ class BugReport(Base):
         onupdate=func.now(),
     )
 
+    project = relationship("Project", foreign_keys=[project_id])
+    submitter = relationship("User", foreign_keys=[submitted_by_user_id])
+
     __table_args__ = (
         CheckConstraint(
             "length(trim(summary)) > 0",
@@ -115,6 +120,7 @@ class BugReport(Base):
             "category_key",
             "created_at",
         ),
+        {"sqlite_autoincrement": True},
     )
 
 
@@ -166,6 +172,13 @@ class DuplicateDetectionRun(Base):
         DateTime,
         nullable=False,
         server_default=func.now(),
+    )
+
+    matches = relationship(
+        "DuplicateMatch",
+        back_populates="run",
+        cascade="all, delete-orphan",
+        order_by="DuplicateMatch.rank_position",
     )
 
     __table_args__ = (
@@ -256,6 +269,12 @@ class DuplicateMatch(Base):
         server_default=func.now(),
     )
 
+    run = relationship(
+        "DuplicateDetectionRun",
+        back_populates="matches",
+        foreign_keys=[run_id],
+    )
+
     __table_args__ = (
         UniqueConstraint(
             "run_id",
@@ -267,7 +286,7 @@ class DuplicateMatch(Base):
             name="ck_match_score",
         ),
         CheckConstraint(
-            "similarity_percent BETWEEN 1 AND 100",
+            "similarity_percent BETWEEN 0 AND 100",
             name="ck_match_percent",
         ),
         CheckConstraint(

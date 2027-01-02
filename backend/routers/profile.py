@@ -4,7 +4,7 @@
 import secrets
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -14,7 +14,7 @@ from backend.deps import (AuthContext, current_user, get_auth_context,
                           require_collab, require_collab_leader)
 from backend.models import (CollaborationAccount, CollaborationMember,
                             Notification, Project, ProjectMember, User,
-                            UserProfile, UserSession, utcnow)
+                            UserSession, utcnow)
 from backend.schemas import (CollabMemberCreateIn, CollabMemberUpdateIn,
                              CollabProfileUpdateIn, ProfileIn)
 from backend.serializers import collab_profile_json, project_json, user_json
@@ -26,8 +26,8 @@ MAX_PICTURE_BYTES = 2 * 1024 * 1024
 def _profile_response(db: Session, user: User, ctx: AuthContext) -> dict:
     projects = db.scalars(
         select(Project)
-        .join(ProjectMember, ProjectMember.project_id == Project.project_id)
-        .where(ProjectMember.user_id == user.user_id, Project.collaboration_id.is_(None))
+        .join(ProjectMember, ProjectMember.project_id == Project.id)
+        .where(ProjectMember.user_id == user.id, Project.collaboration_id.is_(None))
     ).all()
     return {**user_json(user), "projects": [project_json(db, p, ctx) for p in projects]}
 
@@ -76,20 +76,21 @@ def update_profile(
     db: Session = Depends(get_db),
 ):
     user = db.merge(user)
-    user.profile = user.profile or UserProfile()
     changes = data.model_dump(exclude_unset=True)
     if changes.get("full_name"):
         user.full_name = changes["full_name"]
-    if changes.get("email") and changes["email"].lower() != user.email:
+    if changes.get("email") and changes["email"].lower() != user.email.lower():
         if not security.verify_password(changes.get("current_password") or "", user.password_hash):
             raise HTTPException(400, "Enter your current password to change the email.")
         email = changes["email"].lower()
-        if db.scalar(select(User).where(User.email == email)):
+        if db.scalar(select(User).where(func.lower(User.email) == email)):
             raise HTTPException(409, "Email is already registered.")
         user.email = email
-    for field in ("role", "about_me"):
-        if field in changes:
-            setattr(user.profile, field, changes[field])
+    if "role" in changes:
+        user.role = changes["role"] or "Developer"
+    if "about_me" in changes:
+        user.about = changes["about_me"] if changes["about_me"] is not None else ""
+    user.updated_at = utcnow()
     try:
         db.commit()
     except IntegrityError:
@@ -106,12 +107,13 @@ def upload_picture(
 ):
     name = _save_upload(file)
     user = db.merge(user)
-    user.profile = user.profile or UserProfile()
-    old = user.profile.profile_picture
-    user.profile.profile_picture = name
+    old = user.avatar_url
+    user.avatar_url = name
+    user.updated_at = utcnow()
     db.commit()
     if old:
-        (config.UPLOAD_DIR / old).unlink(missing_ok=True)
+        old_name = old.removeprefix("/uploads/")
+        (config.UPLOAD_DIR / old_name).unlink(missing_ok=True)
     return {"profile_picture_url": f"/uploads/{name}"}
 
 
@@ -123,7 +125,7 @@ def get_collab_profile(
     ctx: AuthContext = Depends(require_collab),
     db: Session = Depends(get_db),
 ):
-    collab = db.get(CollaborationAccount, ctx.collaboration.collaboration_id)
+    collab = db.get(CollaborationAccount, ctx.collaboration.id)
     return collab_profile_json(
         collab,
         is_team_leader=ctx.is_team_leader,
@@ -137,14 +139,14 @@ def update_collab_profile(
     ctx: AuthContext = Depends(require_collab_leader),
     db: Session = Depends(get_db),
 ):
-    collab = db.get(CollaborationAccount, ctx.collaboration.collaboration_id)
+    collab = db.get(CollaborationAccount, ctx.collaboration.id)
     changes = data.model_dump(exclude_unset=True)
     if "team_name" in changes:
         collab.team_name = (changes["team_name"] or "").strip()
     if "team_title" in changes:
-        collab.team_title = (changes["team_title"] or "").strip()
+        collab.title = (changes["team_title"] or "").strip()
     if "team_description" in changes:
-        collab.team_description = (changes["team_description"] or "").strip()
+        collab.description = (changes["team_description"] or "").strip()
     collab.updated_at = utcnow()
     db.commit()
     db.refresh(collab)
@@ -162,13 +164,14 @@ def upload_collab_avatar(
     db: Session = Depends(get_db),
 ):
     name = _save_upload(file)
-    collab = db.get(CollaborationAccount, ctx.collaboration.collaboration_id)
+    collab = db.get(CollaborationAccount, ctx.collaboration.id)
     old = collab.team_picture
     collab.team_picture = name
     collab.updated_at = utcnow()
     db.commit()
     if old:
-        (config.UPLOAD_DIR / old).unlink(missing_ok=True)
+        old_name = old.removeprefix("/uploads/")
+        (config.UPLOAD_DIR / old_name).unlink(missing_ok=True)
     return {"teamPicture": f"/uploads/{name}"}
 
 
@@ -178,13 +181,13 @@ def add_collab_member(
     ctx: AuthContext = Depends(require_collab_leader),
     db: Session = Depends(get_db),
 ):
-    collab = db.get(CollaborationAccount, ctx.collaboration.collaboration_id)
+    collab = db.get(CollaborationAccount, ctx.collaboration.id)
     email = data.email.lower() if data.email else None
     if email:
         existing = db.scalar(
             select(CollaborationMember).where(
-                CollaborationMember.collaboration_id == collab.collaboration_id,
-                CollaborationMember.email == email,
+                CollaborationMember.collaboration_id == collab.id,
+                func.lower(CollaborationMember.email) == email,
             )
         )
         if existing is not None:
@@ -192,7 +195,7 @@ def add_collab_member(
 
     now = utcnow()
     member = CollaborationMember(
-        collaboration_id=collab.collaboration_id,
+        collaboration_id=collab.id,
         user_id=None,
         name=data.name.strip(),
         email=email,
@@ -222,18 +225,18 @@ def update_collab_member(
     ctx: AuthContext = Depends(require_collab_leader),
     db: Session = Depends(get_db),
 ):
-    collab = db.get(CollaborationAccount, ctx.collaboration.collaboration_id)
+    collab = db.get(CollaborationAccount, ctx.collaboration.id)
     member = db.get(CollaborationMember, member_id)
-    if member is None or member.collaboration_id != collab.collaboration_id:
+    if member is None or member.collaboration_id != collab.id:
         raise HTTPException(404, "Team member not found.")
 
     new_email = data.email.lower() if data.email else None
-    if new_email and new_email != member.email:
+    if new_email and new_email != (member.email or "").lower():
         dup = db.scalar(
             select(CollaborationMember).where(
-                CollaborationMember.collaboration_id == collab.collaboration_id,
-                CollaborationMember.email == new_email,
-                CollaborationMember.member_id != member.member_id,
+                CollaborationMember.collaboration_id == collab.id,
+                func.lower(CollaborationMember.email) == new_email,
+                CollaborationMember.id != member.id,
             )
         )
         if dup is not None:
@@ -242,7 +245,7 @@ def update_collab_member(
     old_email = member.email
     member.name = data.name.strip()
     member.role = (data.role or "").strip() or ("Leader / Manager" if member.is_leader else "Member")
-    if new_email != old_email:
+    if new_email != (old_email.lower() if old_email else None):
         member.email = new_email
         if not member.is_leader:
             member.email_verified = False
@@ -250,9 +253,9 @@ def update_collab_member(
             if old_email:
                 db.execute(
                     delete(UserSession).where(
-                        UserSession.collaboration_id == collab.collaboration_id,
+                        UserSession.collaboration_id == collab.id,
                         UserSession.is_team_leader.is_(False),
-                        UserSession.active_member_email == old_email,
+                        func.lower(UserSession.active_member_email) == old_email.lower(),
                     )
                 )
     member.updated_at = utcnow()
@@ -269,23 +272,25 @@ def verify_collab_member_email(
     ctx: AuthContext = Depends(require_collab_leader),
     db: Session = Depends(get_db),
 ):
-    collab = db.get(CollaborationAccount, ctx.collaboration.collaboration_id)
+    collab = db.get(CollaborationAccount, ctx.collaboration.id)
     member = db.get(CollaborationMember, member_id)
-    if member is None or member.collaboration_id != collab.collaboration_id:
+    if member is None or member.collaboration_id != collab.id:
         raise HTTPException(404, "Team member not found.")
     if not member.email:
         raise HTTPException(400, "Add an email address for this member before verifying.")
 
+    now = utcnow()
     member.email_verified = True
-    member.verified_at = utcnow()
-    member.updated_at = utcnow()
+    member.verified_at = now
+    member.updated_at = now
     db.add(
         Notification(
-            collaboration_id=collab.collaboration_id,
+            collaboration_id=collab.id,
             type="member_verified",
             title="Team Member Email Verified",
             body=f"{member.name} ({member.email}) is now authorized for shared collaboration login.",
             link_path="/profile",
+            created_at=now,
         )
     )
     db.commit()
@@ -301,9 +306,9 @@ def remove_collab_member(
     ctx: AuthContext = Depends(require_collab_leader),
     db: Session = Depends(get_db),
 ):
-    collab = db.get(CollaborationAccount, ctx.collaboration.collaboration_id)
+    collab = db.get(CollaborationAccount, ctx.collaboration.id)
     member = db.get(CollaborationMember, member_id)
-    if member is None or member.collaboration_id != collab.collaboration_id:
+    if member is None or member.collaboration_id != collab.id:
         raise HTTPException(404, "Team member not found.")
     if member.is_leader:
         raise HTTPException(403, "The Team Leader cannot be removed.")
@@ -313,9 +318,9 @@ def remove_collab_member(
     if removed_email:
         db.execute(
             delete(UserSession).where(
-                UserSession.collaboration_id == collab.collaboration_id,
+                UserSession.collaboration_id == collab.id,
                 UserSession.is_team_leader.is_(False),
-                UserSession.active_member_email == removed_email,
+                func.lower(UserSession.active_member_email) == removed_email.lower(),
             )
         )
     db.commit()

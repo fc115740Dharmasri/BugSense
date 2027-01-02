@@ -2,14 +2,16 @@
 
 Project isolation: candidates are ALWAYS selected by project_id. The category only
 chooses which fitted TF-IDF vectorizer (of the 7 supported datasets) is used.
+Persists audit records in duplicate_detection_runs and top-K pairs in duplicate_matches.
 """
 import logging
 import threading
 
-from sqlalchemy import delete, select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from backend.models import BugReport, DuplicateMatch
+from backend.models import (BugReport, DuplicateDetectionRun, DuplicateMatch,
+                            utcnow)
 from src.detection import STATUS_POSSIBLE_DUPLICATE, DuplicateDetector
 from src.detection.duplicate_detector import get_threshold
 
@@ -45,46 +47,89 @@ def run_detection(db: Session, bug: BugReport, include_later: bool = False) -> N
     include_later=True:  compare with all other reports of the project (edited report).
     """
     db.flush()
-    db.execute(delete(DuplicateMatch).where(DuplicateMatch.new_bug_id == bug.bug_id))
+    db.execute(
+        update(DuplicateDetectionRun)
+        .where(
+            DuplicateDetectionRun.bug_report_id == bug.id,
+            DuplicateDetectionRun.is_latest.is_(True),
+        )
+        .values(is_latest=False)
+    )
 
-    query = select(BugReport.bug_id, BugReport.summary, BugReport.description).where(
-        BugReport.project_id == bug.project_id, BugReport.bug_id != bug.bug_id
+    query = select(BugReport.id, BugReport.summary, BugReport.description).where(
+        BugReport.project_id == bug.project_id, BugReport.id != bug.id
     )
     if not include_later:
-        query = query.where(BugReport.bug_id < bug.bug_id)
-    candidates = [dict(row._mapping) for row in db.execute(query.order_by(BugReport.bug_id))]
+        query = query.where(BugReport.id < bug.id)
+    candidates = [
+        {"bug_id": row.id, "summary": row.summary, "description": row.description}
+        for row in db.execute(query.order_by(BugReport.id))
+    ]
 
     try:
         result = get_detector().detect(
             {"summary": bug.summary, "description": bug.description or ""},
             candidates,
-            bug.project.category,
-            exclude_bug_id=bug.bug_id,
+            bug.category_key,
+            exclude_bug_id=bug.id,
         )
     except Exception:
-        log.exception("Duplicate detection failed for bug %s", bug.bug_id)
-        bug.detection_status = "Pending"
+        log.exception("Duplicate detection failed for bug %s", bug.id)
+        bug.status = "Pending"
+        bug.detection_status = "pending"
+        bug.top_similarity_score = None
         return
 
-    db.add_all(
-        DuplicateMatch(
-            new_bug_id=bug.bug_id,
-            matched_bug_id=m.bug_id,
-            similarity_score=min(float(m.similarity_score), 1.0),
-            is_possible_duplicate=m.is_possible_duplicate,
-            pair_source="user_report",
-        )
-        for m in result.matches
+    top_score = min(max(round(float(result.top_score), 4), 0.0), 1.0)
+    run = DuplicateDetectionRun(
+        bug_report_id=bug.id,
+        category_key=bug.category_key,
+        status=result.status,
+        threshold_used=min(max(round(float(result.threshold), 4), 0.0), 1.0),
+        top_k=int(result.top_k),
+        num_candidates=int(result.num_candidates),
+        top_score=top_score,
+        is_latest=True,
+        created_at=utcnow(),
     )
-    bug.detection_status = "Duplicate" if result.status == STATUS_POSSIBLE_DUPLICATE else "New"
+    db.add(run)
+    db.flush()
+
+    for rank, m in enumerate(result.matches, start=1):
+        clamped = min(max(round(float(m.similarity_score), 4), 0.0001), 1.0)
+        percent = min(100, max(0, int(round(float(m.similarity_score) * 100))))
+        db.add(
+            DuplicateMatch(
+                run_id=run.id,
+                query_bug_id=bug.id,
+                matched_bug_id=m.bug_id,
+                category_key=bug.category_key,
+                similarity_score=clamped,
+                similarity_percent=percent,
+                rank_position=rank,
+                is_possible_duplicate=bool(m.is_possible_duplicate),
+                pair_source="user_report",
+                created_at=utcnow(),
+            )
+        )
+
+    bug.status = "Duplicate" if result.status == STATUS_POSSIBLE_DUPLICATE else "New"
+    bug.detection_status = result.status
+    bug.top_similarity_score = top_score if result.matches else None
 
 
 def refresh_dependents(db: Session, bug_id: int) -> None:
-    """Re-check reports whose stored results point at an edited or moved report."""
+    """Re-check reports whose latest stored results point at an edited or moved report."""
     ids = db.scalars(
-        select(DuplicateMatch.new_bug_id).where(DuplicateMatch.matched_bug_id == bug_id)
+        select(DuplicateMatch.query_bug_id)
+        .join(DuplicateDetectionRun, DuplicateDetectionRun.id == DuplicateMatch.run_id)
+        .where(
+            DuplicateDetectionRun.is_latest.is_(True),
+            DuplicateMatch.matched_bug_id == bug_id,
+        )
+        .distinct()
     ).all()
     for other_id in ids:
         other = db.get(BugReport, other_id)
         if other is not None:
-            run_detection(db, other, include_later=other.updated_at > other.submitted_at)
+            run_detection(db, other, include_later=other.updated_at > other.created_at)

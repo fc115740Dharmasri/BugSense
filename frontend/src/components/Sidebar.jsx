@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
@@ -12,6 +11,7 @@ import {
   UserCircle,
   LogOut,
 } from "lucide-react";
+import { apiRequest, clearSession, getCachedAccount } from "../api/client";
 
 const menuItems = [
   {
@@ -59,14 +59,8 @@ const menuItems = [
 ];
 
 function isCollaborationAccount() {
-  try {
-    const raw = localStorage.getItem("bugsenseAccount");
-    if (!raw) return false;
-    const parsed = JSON.parse(raw);
-    return parsed?.accountType === "collaboration";
-  } catch {
-    return false;
-  }
+  const parsed = getCachedAccount();
+  return parsed?.accountType === "collaboration";
 }
 
 function Sidebar() {
@@ -85,9 +79,18 @@ function Sidebar() {
     };
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem("bugsenseLoggedIn");
-    navigate("/login", { replace: true });
+  const handleLogout = async () => {
+    try {
+      await apiRequest("/api/auth/logout", {
+        method: "POST",
+        skipAuthClear: true,
+      });
+    } catch {
+      // Clear local session even if server token already expired
+    } finally {
+      clearSession();
+      navigate("/login", { replace: true });
+    }
   };
 
   return (
@@ -132,9 +135,9 @@ function Sidebar() {
 
       {/* Logout Button */}
       <button className="logout-button" onClick={handleLogout}>
-  <LogOut size={19} />
-  <span>Logout</span>
-</button>
+        <LogOut size={19} />
+        <span>Logout</span>
+      </button>
 
       <div className="sidebar-footer">
         <div className="footer-logo">
@@ -142,7 +145,7 @@ function Sidebar() {
           <span>BugSense</span>
         </div>
         <p>Smart Bug Detection</p>
-        <small>Version 1.0.0</small>
+        <small>Version 1.1.0</small>
       </div>
 
     </aside>
