@@ -66,11 +66,15 @@ data/firefox_android/*
 !data/firefox_android/firefox_android_bugs_final.csv
 !data/firefox_android/firefox_android_bugs_relationships_final.csv
 
-# Exclude any other experimental predicted-pair files
-*_predicted_*.csv
+test/*
+!test/.gitkeep
+!docs/BugSense_ERD.png
+!docs/database_erd.md
 
-# Experimental predicted duplicate-pair candidates (NOT verified ground-truth relationships)
-!data/chromium/chromium_predicted_duplicate_pairs.csv
+# Pytest cache
+.pytest_cache/
 
-docs/*
-!docs/.gitkeep
+# Encrypted database backups
+backups/
+*.enc
+
