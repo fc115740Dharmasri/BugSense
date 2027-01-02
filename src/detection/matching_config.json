@@ -1,0 +1,14 @@
+{
+  "top_k": 5,
+  "default_threshold": 0.50,
+  "thresholds": {
+    "firefox": 0.50,
+    "vscode": 0.50,
+    "apache": 0.60,
+    "eclipse": 0.70,
+    "kde": 0.65,
+    "chromium": 0.50,
+    "firefox_android": 0.70
+  },
+  "notes": "Thresholds chosen with src/detection/evaluate_threshold.py to keep ordinary-report false alarm rates around 13-19%: Firefox 0.50 (~18%), VS Code 0.50 (~13%), Apache 0.60 (~18%), KDE 0.65 (~18%), Eclipse 0.70 (~19%), Firefox for Android 0.70 (~17%). Chromium 0.50 is provisional (matching full-description projects Firefox/VS Code) because the DeepTriage Chromium source lacks verified duplicate target IDs for supervised threshold evaluation."
+}

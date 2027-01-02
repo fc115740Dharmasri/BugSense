@@ -1,0 +1,10 @@
+# Install after the root requirements.txt:
+#   pip install -r requirements.txt -r backend/requirements.txt
+fastapi==0.168.5
+SQLAlchemy==2.1.10
+argon2-cffi==25.1.0
+email-validator==2.4.0
+python-dotenv==1.2.5
+httpx==0.29.0
+# only for PostgreSQL:
+# psycopg[binary]

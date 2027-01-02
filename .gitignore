@@ -1,6 +1,7 @@
 # Python
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
 # Virtual Environment
 .venv/
@@ -17,18 +18,63 @@ venv/
 *.sqlite
 *.sqlite3
 
-# IDE
+# IDE, OS, logs, and temporary files
 .vscode/
+.github/modernize/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.temp
+tmp/
 
-# files
+# Generated TF-IDF artifacts (regenerate locally via `python -m src.nlp.vectorizer --project all`)
+artifacts/
+*.joblib
+
+# Datasets (track only final cleaned CSVs)
 data/*
 !data/.gitkeep
 
-docs/*
-!docs/.gitkeep
+!data/vscode/
+!data/firefox/
+!data/apache/
+!data/eclipse/
+!data/kde/
+!data/chromium/
+!data/firefox_android/
 
-src/*
-!src/.gitkeep
+data/vscode/*
+data/firefox/*
+data/apache/*
+data/eclipse/*
+data/kde/*
+data/chromium/*
+data/firefox_android/*
+
+!data/vscode/vscode_bugs_final.csv
+!data/vscode/vscode_bugs_relationships_final.csv
+!data/firefox/firefox_bugs_final.csv
+!data/firefox/firefox_bugs_relationships_final.csv
+!data/apache/apache_bugs_final.csv
+!data/apache/apache_bugs_relationships_final.csv
+!data/eclipse/eclipse_bugs_final.csv
+!data/eclipse/eclipse_bugs_relationships_final.csv
+!data/kde/kde_bugs_final.csv
+!data/kde/kde_bugs_relationships_final.csv
+!data/chromium/chromium_bugs_final.csv
+!data/firefox_android/firefox_android_bugs_final.csv
+!data/firefox_android/firefox_android_bugs_relationships_final.csv
 
 test/*
 !test/.gitkeep
+!docs/BugSense_ERD.png
+!docs/database_erd.md
+
+# Pytest cache
+.pytest_cache/
+
+# Encrypted database backups
+backups/
+*.enc
+
