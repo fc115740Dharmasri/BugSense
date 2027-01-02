@@ -22,6 +22,10 @@ from backend.serializers import auth_me_json, collab_profile_json, user_json
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 login_limiter = security.RateLimiter(limit=10, window_seconds=15 * 60)
 reset_limiter = security.RateLimiter(limit=5, window_seconds=15 * 60)
+reset_ip_limiter = security.RateLimiter(limit=15, window_seconds=15 * 60)
+otp_ip_limiter = security.RateLimiter(limit=20, window_seconds=15 * 60)
+register_limiter = security.RateLimiter(limit=20, window_seconds=15 * 60)
+shared_otp_limiter = security.RateLimiter(limit=10, window_seconds=15 * 60)
 
 
 def _username_taken(db: Session, username: str) -> bool:
@@ -38,8 +42,9 @@ def _username_taken(db: Session, username: str) -> bool:
 
 
 @router.post("/otp/send")
-def send_otp(data: OtpSendIn, db: Session = Depends(get_db)):
+def send_otp(data: OtpSendIn, request: Request, db: Session = Depends(get_db)):
     """Send a 6-digit email verification OTP after pre-checking identifier availability."""
+    otp_ip_limiter.hit(security.client_ip(request))
     email = data.email.strip().lower()
 
     if data.purpose == "single_register":
@@ -73,8 +78,9 @@ def send_otp(data: OtpSendIn, db: Session = Depends(get_db)):
 
 
 @router.post("/register", status_code=201)
-def register(data: RegisterIn, db: Session = Depends(get_db)):
+def register(data: RegisterIn, request: Request, db: Session = Depends(get_db)):
     """Register a Single User account (requires verified 6-digit email OTP when enabled)."""
+    register_limiter.hit(security.client_ip(request))
     email = data.email.lower()
     if _username_taken(db, data.username):
         raise HTTPException(409, "Username is already taken.")
@@ -118,10 +124,13 @@ def register(data: RegisterIn, db: Session = Depends(get_db)):
 
 
 @router.post("/register/collaboration", status_code=201)
-def register_collaboration(data: CollaborationRegisterIn, db: Session = Depends(get_db)):
+def register_collaboration(
+    data: CollaborationRegisterIn, request: Request, db: Session = Depends(get_db)
+):
     """Register a Collaboration Account with separate Team Leader & Shared credentials
     after verifying the Team Leader's email via 6-digit OTP.
     """
+    register_limiter.hit(security.client_ip(request))
     leader_email = data.leader_email.lower()
     leader_username = data.leader_username.lower()
     shared_username = data.shared_username.lower()
@@ -261,7 +270,7 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
     if collab is not None:
         if not security.verify_password(data.password, collab.shared_password_hash):
             login_limiter.add(key)
-            raise HTTPException(401, "Invalid password for this collaboration account.")
+            raise HTTPException(401, "Invalid username or password.")
         login_limiter.reset(key)
 
         now = utcnow()
@@ -302,10 +311,15 @@ def _load_valid_challenge(db: Session, challenge_token: str) -> SharedLoginChall
 
 
 @router.post("/login/shared/request-otp")
-def shared_login_request_otp(data: SharedRequestOtpIn, db: Session = Depends(get_db)):
+def shared_login_request_otp(
+    data: SharedRequestOtpIn, request: Request, db: Session = Depends(get_db)
+):
     """Step 2 of Shared Collaboration Login: confirm email belongs to an authorized AND
     verified team member of this collaboration, then send a 6-digit OTP.
     """
+    ip = security.client_ip(request)
+    token_key = security.hash_token(data.challenge_token)[:16]
+    shared_otp_limiter.hit(f"req:{ip}:{token_key}")
     challenge = _load_valid_challenge(db, data.challenge_token)
     email = data.member_email.strip().lower()
 
@@ -344,8 +358,13 @@ def shared_login_request_otp(data: SharedRequestOtpIn, db: Session = Depends(get
 
 
 @router.post("/login/shared/verify-otp")
-def shared_login_verify_otp(data: SharedVerifyOtpIn, db: Session = Depends(get_db)):
+def shared_login_verify_otp(
+    data: SharedVerifyOtpIn, request: Request, db: Session = Depends(get_db)
+):
     """Step 3 of Shared Collaboration Login: verify 6-digit OTP and issue member session."""
+    ip = security.client_ip(request)
+    token_key = security.hash_token(data.challenge_token)[:16]
+    shared_otp_limiter.hit(f"ver:{ip}:{token_key}")
     challenge = _load_valid_challenge(db, data.challenge_token)
     email = data.member_email.strip().lower()
 
@@ -414,7 +433,13 @@ def me(ctx: AuthContext = Depends(get_auth_context)):
 
 
 @router.post("/forgot-password")
-def forgot_password(data: ForgotPasswordIn, tasks: BackgroundTasks, db: Session = Depends(get_db)):
+def forgot_password(
+    data: ForgotPasswordIn,
+    request: Request,
+    tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    reset_ip_limiter.hit(f"fp:{security.client_ip(request)}")
     email = data.email.lower()
     reset_limiter.check(email)
     reset_limiter.add(email)
@@ -453,7 +478,8 @@ def forgot_password(data: ForgotPasswordIn, tasks: BackgroundTasks, db: Session 
 
 
 @router.post("/reset-password")
-def reset_password(data: ResetPasswordIn, db: Session = Depends(get_db)):
+def reset_password(data: ResetPasswordIn, request: Request, db: Session = Depends(get_db)):
+    reset_ip_limiter.hit(f"rp:{security.client_ip(request)}")
     reset = db.get(PasswordResetToken, security.hash_token(data.token))
     if reset is None or reset.expires_at < utcnow():
         raise HTTPException(400, "This reset link is invalid or has expired.")

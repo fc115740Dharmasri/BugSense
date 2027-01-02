@@ -104,7 +104,8 @@ def auth_me_json(ctx: AuthContext) -> dict:
             is_team_leader=ctx.is_team_leader,
             active_member_email=ctx.active_member_email,
         )
-    assert ctx.user is not None
+    if ctx.user is None:
+        raise ValueError("Authenticated context missing user record.")
     return {
         **user_json(ctx.user),
         "accountType": "single",

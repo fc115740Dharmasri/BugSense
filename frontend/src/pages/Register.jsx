@@ -2,12 +2,12 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Bug, User, Users, Mail, Lock, Eye, EyeOff } from "lucide-react";
 import OtpVerificationStep from "../components/OtpVerificationStep";
-import { apiRequest } from "../api/client";
+import { apiRequest, sanitizeInternalPath } from "../api/client";
 import "../styles/Style.css";
 
 function Register() {
   const [searchParams] = useSearchParams();
-  const nextParam = searchParams.get("next") || "";
+  const nextParam = sanitizeInternalPath(searchParams.get("next"), "");
 
   const [accountType, setAccountType] = useState("single");
 

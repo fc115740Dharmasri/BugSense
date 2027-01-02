@@ -190,3 +190,40 @@ export async function refreshCurrentAccount() {
   saveCachedAccount(account);
   return account;
 }
+
+function hasControlChars(str) {
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+export function sanitizeInternalPath(raw, fallback = "/dashboard") {
+  if (typeof raw !== "string") return fallback;
+  const value = raw.trim();
+  if (
+    !value ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.startsWith("/\\") ||
+    value.includes("\\") ||
+    hasControlChars(value)
+  ) {
+    return fallback;
+  }
+  return value;
+}
+
+export function sanitizeAvatarUrl(raw) {
+  if (typeof raw !== "string") return "";
+  const value = raw.trim();
+  if (!value) return "";
+  if (/^\/uploads\/[A-Za-z0-9._-]+$/.test(value)) {
+    return value;
+  }
+  if (/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(value)) {
+    return value;
+  }
+  return "";
+}

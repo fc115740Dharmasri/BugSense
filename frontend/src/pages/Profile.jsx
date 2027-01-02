@@ -15,6 +15,7 @@ import {
   apiRequest,
   getCachedAccount,
   refreshCurrentAccount,
+  sanitizeAvatarUrl,
   saveCachedAccount,
 } from "../api/client";
 import "../styles/NewPages.css";
@@ -483,15 +484,17 @@ function Profile() {
           <div className="profile-card">
             <div className="profile-cover">
               <div className="profile-photo">
-                {(isEditingTeam
-                  ? editTeam.teamPicture
-                  : collabAccount.teamPicture) ? (
+                {sanitizeAvatarUrl(
+                  isEditingTeam
+                    ? editTeam.teamPicture
+                    : collabAccount.teamPicture
+                ) ? (
                   <img
-                    src={
+                    src={sanitizeAvatarUrl(
                       isEditingTeam
                         ? editTeam.teamPicture
                         : collabAccount.teamPicture
-                    }
+                    )}
                     alt="Team Profile"
                   />
                 ) : (
@@ -844,9 +847,9 @@ function Profile() {
         <div className="profile-cover">
 
           <div className="profile-photo">
-            {(isEditing ? editProfile.picture : profile.picture) ? (
+            {sanitizeAvatarUrl(isEditing ? editProfile.picture : profile.picture) ? (
               <img
-                src={isEditing ? editProfile.picture : profile.picture}
+                src={sanitizeAvatarUrl(isEditing ? editProfile.picture : profile.picture)}
                 alt="Profile"
               />
             ) : (
