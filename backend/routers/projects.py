@@ -3,7 +3,7 @@ import logging
 import secrets
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -21,6 +21,7 @@ from src.nlp.vectorizer import normalize_project_name
 
 router = APIRouter(prefix="/api", tags=["projects"])
 log = logging.getLogger("bugsense.projects")
+invite_preview_limiter = security.RateLimiter(limit=30, window_seconds=15 * 60)
 
 
 @router.get("/projects")
@@ -327,8 +328,9 @@ def _usable_invitation(db: Session, token: str) -> ProjectInvitation:
 
 
 @router.get("/invitations/preview")
-def preview_invitation(token: str, db: Session = Depends(get_db)):
+def preview_invitation(token: str, request: Request, db: Session = Depends(get_db)):
     """Public: lets the frontend decide between the Login and Register pages."""
+    invite_preview_limiter.hit(security.client_ip(request))
     invitation = _usable_invitation(db, token)
     return {
         "email": invitation.email,

@@ -17,18 +17,53 @@ os.environ["REQUIRE_REGISTRATION_OTP"] = "true"
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, text, update
+from sqlalchemy import create_engine, delete, event, text, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
 
-from backend import emailer, nlp_service, otp_service
-from backend.database import Base, SessionLocal, engine
-from backend.main import _SQLITE_LEADER_GUARD_TRIGGER, app
+from backend import config as backend_config
+from backend import emailer, main as backend_main, nlp_service, otp_service
+from backend.database import Base, get_db
+from backend.main import (_SQLITE_LEADER_DEMOTION_TRIGGER,
+                          _SQLITE_LEADER_GUARD_TRIGGER, app)
 from backend.models import CollaborationMember, ProjectInvitation, utcnow
 from backend.routers import auth as auth_router
 from backend.routers import categories as categories_router
+from backend.routers import profile as profile_router
+from backend.routers import projects as projects_router
+from backend.security import RateLimiter
 from src.detection import DuplicateDetector
 from src.nlp.vectorizer import (SUPPORTED_PROJECTS, ProjectVectorizerBundle,
                                 create_tfidf_vectorizer)
+
+# Dedicated isolated test SQLite engine so running test_api.py in the same pytest
+# session as tests/test_database.py can NEVER touch data/bugsense.db or any dev DB.
+_test_db_url = f"sqlite:///{_tmp}/test.db"
+engine = create_engine(
+    _test_db_url,
+    connect_args={"check_same_thread": False},
+    pool_pre_ping=True,
+)
+
+
+@event.listens_for(engine, "connect")
+def _enable_test_fk(dbapi_connection, _connection_record):
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
+
+SessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=engine,
+    expire_on_commit=False,
+)
+
+
+def _override_get_db():
+    with SessionLocal() as db:
+        yield db
 
 CRASH = {
     "summary": "Editor crashes when saving file",
@@ -44,10 +79,19 @@ outbox = []
 
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
+    monkeypatch.setattr(backend_main, "SessionLocal", SessionLocal)
+    monkeypatch.setattr(backend_config, "UPLOAD_DIR", __import__("pathlib").Path(_tmp) / "uploads")
+    monkeypatch.setattr(backend_config, "SMTP_HOST", "")
+    monkeypatch.setattr(backend_config, "OTP_RESEND_COOLDOWN_SECONDS", 0)
+    monkeypatch.setattr(backend_config, "DEV_EXPOSE_OTP", False)
+    monkeypatch.setattr(backend_config, "REQUIRE_REGISTRATION_OTP", True)
+    app.dependency_overrides[get_db] = _override_get_db
+
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     with engine.begin() as conn:
         conn.execute(text(_SQLITE_LEADER_GUARD_TRIGGER))
+        conn.execute(text(_SQLITE_LEADER_DEMOTION_TRIGGER))
     with SessionLocal() as db:
         categories_router.seed_categories(db)
     corpus = [" ".join(r.values()).lower().replace(".", "") for r in (CRASH, THEME)]
@@ -58,9 +102,17 @@ def fresh(monkeypatch):
     nlp_service.set_detector(DuplicateDetector(vectorizers=bundles))
     auth_router.login_limiter.hits.clear()
     auth_router.reset_limiter.hits.clear()
+    auth_router.reset_ip_limiter.hits.clear()
+    auth_router.otp_ip_limiter.hits.clear()
+    auth_router.register_limiter.hits.clear()
+    auth_router.shared_otp_limiter.hits.clear()
+    profile_router.upload_limiter.hits.clear()
+    projects_router.invite_preview_limiter.hits.clear()
     otp_service.otp_send_limiter.hits.clear()
     outbox.clear()
     monkeypatch.setattr(emailer, "send_email", lambda to, subject, body: outbox.append((to, body)))
+    yield
+    app.dependency_overrides.pop(get_db, None)
 
 
 client = TestClient(app)
@@ -277,7 +329,7 @@ def test_collaboration_full_lifecycle_and_security():
     assert client.delete(f"/api/collaboration/members/{leader_id}", headers=lead_headers).status_code == 403
     with SessionLocal() as db:
         with pytest.raises(IntegrityError):
-            db.execute(delete(CollaborationMember).where(CollaborationMember.member_id == leader_id))
+            db.execute(delete(CollaborationMember).where(CollaborationMember.id == leader_id))
             db.commit()
         db.rollback()
 
@@ -400,7 +452,7 @@ def test_expired_invitation():
 
 def test_duplicates_stay_inside_one_project():
     owner = signup("owner")
-    one, two = make_project(owner), make_project(owner)
+    one, two = make_project(owner, "Project 1"), make_project(owner, "Project 2")
     first = submit(owner, one)
     assert first["status"] == "New" and first["detection"]["matches"] == []
     other = submit(owner, two)
@@ -455,4 +507,79 @@ def test_picture_upload_checks_content():
         "/api/profile/picture", headers=headers, files={"file": ("a.png", data, "image/png")}
     )
     assert upload(b"<script>").status_code == 415
-    assert upload(b"\x89PNG\r\n\x1a\n" + b"0" * 10).status_code == 200
+    ok = upload(b"\x89PNG\r\n\x1a\n" + b"0" * 10)
+    assert ok.status_code == 200
+    # Verify uploaded file is served with strict nosniff + sandbox CSP headers
+    served = client.get(ok.json()["profile_picture_url"])
+    assert served.status_code == 200
+    assert served.headers.get("x-content-type-options") == "nosniff"
+    assert "sandbox" in (served.headers.get("content-security-policy") or "")
+
+
+def test_security_headers_and_cors_allowlist():
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    assert res.headers.get("x-content-type-options") == "nosniff"
+    assert res.headers.get("x-frame-options") == "DENY"
+    assert res.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+    assert "camera=()" in (res.headers.get("permissions-policy") or "")
+    assert res.headers.get("cache-control") == "no-store"
+
+
+def test_shared_login_no_username_oracle_and_rate_limiting():
+    signup("single_u")
+    register_collab()
+    # Wrong password for single user, shared collab username, and unknown user MUST return identical error
+    r1 = client.post("/api/auth/login", json={"username": "single_u", "password": "wrongpassword"})
+    r2 = client.post("/api/auth/login", json={"username": "core_qa_shared", "password": "wrongpassword"})
+    r3 = client.post("/api/auth/login", json={"username": "no_such_user", "password": "wrongpassword"})
+    assert r1.status_code == r2.status_code == r3.status_code == 401
+    assert r1.json()["message"] == r2.json()["message"] == r3.json()["message"] == "Invalid username or password."
+
+    # Shared login email spray against a challenge token hits 429 rate limit
+    step1 = client.post(
+        "/api/auth/login", json={"username": "core_qa_shared", "password": "sharedpass123"}
+    )
+    challenge = step1.json()["challenge_token"]
+    statuses = [
+        client.post(
+            "/api/auth/login/shared/request-otp",
+            json={"challenge_token": challenge, "member_email": f"probe{i}@example.com"},
+        ).status_code
+        for i in range(11)
+    ]
+    assert statuses[-1] == 429
+
+
+def test_otp_send_ip_rate_limit_prevents_enumeration():
+    statuses = [
+        client.post(
+            "/api/auth/otp/send",
+            json={"email": f"enum{i}@example.com", "purpose": "single_register", "username": f"u{i}"},
+        ).status_code
+        for i in range(21)
+    ]
+    assert statuses[-1] == 429
+
+
+def test_crlf_input_rejection_and_upload_path_confinement(tmp_path):
+    headers = signup("crlfuser")
+    bad_proj = client.post(
+        "/api/projects",
+        headers=headers,
+        json={"project_name": "Evil\r\nBcc: victim@example.com", "category": "Firefox"},
+    )
+    assert bad_proj.status_code == 422
+
+    # Ensure _safe_unlink_upload cannot delete files outside UPLOAD_DIR via traversal strings
+    outside = tmp_path / "protected.txt"
+    outside.write_text("keep", encoding="utf-8")
+    profile_router._safe_unlink_upload(f"../../{outside.name}")
+    assert outside.exists()
+
+
+def test_rate_limiter_bounded_key_eviction():
+    rl = RateLimiter(limit=5, window_seconds=60, max_keys=5)
+    for i in range(20):
+        rl.hit(f"ip-{i}")
+    assert len(rl.hits) <= 6

@@ -1,4 +1,5 @@
 from contextlib import closing
+import logging
 import os
 import sqlite3
 from datetime import datetime, timedelta
@@ -10,6 +11,7 @@ from sqlalchemy.engine import make_url
 from backend import config
 
 ROOT = Path(__file__).resolve().parent.parent
+_log = logging.getLogger("bugsense.backup")
 
 
 def _resolve_sqlite_db_path() -> Path:
@@ -18,8 +20,8 @@ def _resolve_sqlite_db_path() -> Path:
         if url.drivername.startswith("sqlite") and url.database and url.database != ":memory:":
             candidate = Path(url.database)
             return candidate if candidate.is_absolute() else (ROOT / candidate).resolve()
-    except Exception:
-        pass
+    except Exception as exc:
+        _log.warning("Could not parse DATABASE_URL for SQLite backup path (%s); using default.", exc)
     return ROOT / "data" / "bugsense.db"
 
 

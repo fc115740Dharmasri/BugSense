@@ -2,6 +2,7 @@
 (/api/collaboration/*) with Leader-only RBAC and non-removable Team Leader protection.
 """
 import secrets
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy import delete, func, select
@@ -21,6 +22,20 @@ from backend.serializers import collab_profile_json, project_json, user_json
 
 router = APIRouter(prefix="/api", tags=["profile & collaboration"])
 MAX_PICTURE_BYTES = 2 * 1024 * 1024
+upload_limiter = security.RateLimiter(limit=20, window_seconds=15 * 60)
+
+
+def _safe_unlink_upload(stored_path: str | None) -> None:
+    """Safely delete a previously uploaded file strictly confined inside UPLOAD_DIR."""
+    if not stored_path:
+        return
+    base_name = Path(stored_path.removeprefix("/uploads/")).name
+    if not base_name or base_name in (".", ".."):
+        return
+    upload_root = config.UPLOAD_DIR.resolve()
+    target = (upload_root / base_name).resolve()
+    if target.parent == upload_root:
+        target.unlink(missing_ok=True)
 
 
 def _profile_response(db: Session, user: User, ctx: AuthContext) -> dict:
@@ -105,15 +120,14 @@ def upload_picture(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    upload_limiter.hit(f"user:{user.id}")
     name = _save_upload(file)
     user = db.merge(user)
     old = user.avatar_url
     user.avatar_url = name
     user.updated_at = utcnow()
     db.commit()
-    if old:
-        old_name = old.removeprefix("/uploads/")
-        (config.UPLOAD_DIR / old_name).unlink(missing_ok=True)
+    _safe_unlink_upload(old)
     return {"profile_picture_url": f"/uploads/{name}"}
 
 
@@ -163,15 +177,14 @@ def upload_collab_avatar(
     ctx: AuthContext = Depends(require_collab_leader),
     db: Session = Depends(get_db),
 ):
+    upload_limiter.hit(f"collab:{ctx.collaboration.id}")
     name = _save_upload(file)
     collab = db.get(CollaborationAccount, ctx.collaboration.id)
     old = collab.team_picture
     collab.team_picture = name
     collab.updated_at = utcnow()
     db.commit()
-    if old:
-        old_name = old.removeprefix("/uploads/")
-        (config.UPLOAD_DIR / old_name).unlink(missing_ok=True)
+    _safe_unlink_upload(old)
     return {"teamPicture": f"/uploads/{name}"}
 
 

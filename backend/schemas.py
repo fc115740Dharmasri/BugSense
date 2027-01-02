@@ -9,8 +9,15 @@ Username = Annotated[
     str,
     StringConstraints(strip_whitespace=True, to_lower=True, pattern=r"^[A-Za-z0-9_.-]{3,64}$"),
 ]
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
-Summary = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+# Single-line fields forbid CR/LF/NUL control characters (prevents header/log injection)
+Name = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=150, pattern=r"^[^\r\n\x00]+$"),
+]
+Summary = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\r\n\x00]+$"),
+]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=0, max_length=100000)]
 Password = Annotated[str, Field(min_length=8, max_length=128)]
 Category = Literal[

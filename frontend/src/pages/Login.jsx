@@ -2,21 +2,19 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Bug, Lock, User, Mail, Eye, EyeOff } from "lucide-react";
 import OtpVerificationStep from "../components/OtpVerificationStep";
-import { apiRequest, saveCachedAccount, setAuthToken } from "../api/client";
+import {
+  apiRequest,
+  sanitizeInternalPath,
+  saveCachedAccount,
+  setAuthToken,
+} from "../api/client";
 import "../styles/Style.css";
 import "../styles/NewPages.css";
-
-function getSafeNextPath(raw) {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) {
-    return "/dashboard";
-  }
-  return raw;
-}
 
 function Login() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const nextPath = getSafeNextPath(searchParams.get("next"));
+  const nextPath = sanitizeInternalPath(searchParams.get("next"), "/dashboard");
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");

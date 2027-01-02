@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search, Bell, ChevronDown, FolderKanban, Bug } from "lucide-react";
-import { apiRequest, getCachedAccount } from "../api/client";
+import {
+  apiRequest,
+  getCachedAccount,
+  sanitizeAvatarUrl,
+  sanitizeInternalPath,
+} from "../api/client";
 
 function Topbar() {
   const navigate = useNavigate();
@@ -116,8 +121,9 @@ function Topbar() {
         // Ignore read error
       }
     }
-    if (item.linkPath) {
-      navigate(item.linkPath);
+    const safeLink = sanitizeInternalPath(item.linkPath, "");
+    if (safeLink) {
+      navigate(safeLink);
     }
   };
 
@@ -128,9 +134,11 @@ function Topbar() {
   const displayRole = isCollab
     ? account?.teamTitle || "Collaboration Team"
     : account?.role || "Developer";
-  const avatarPicture = isCollab
-    ? account?.teamPicture || ""
-    : account?.profile_picture_url || account?.picture || "";
+  const avatarPicture = sanitizeAvatarUrl(
+    isCollab
+      ? account?.teamPicture || ""
+      : account?.profile_picture_url || account?.picture || ""
+  );
   const avatarText = displayName.charAt(0).toUpperCase();
 
   const hasSearchHits =
